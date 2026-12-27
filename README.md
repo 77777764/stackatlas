@@ -63,6 +63,8 @@ PORT=4300 npx stackatlas doctor
 
 Use a diff-review tool such as `patchscope` when you need to review the code change and a CI diagnosis tool such as `cifuse` when the build fails. Put the outcome and the next action in StackAtlas so you can resume them after switching projects.
 
+Choose **All**, **Active**, **Paused**, or **Blocked** in the Execution Queue to filter projects. Drag the handle on a project card, or use its up/down buttons, to reorder it within its status lane. Manual priority is saved locally in IndexedDB. Searching for a project clears the filter so the result is visible.
+
 Use **Duplicate** on a project card or its Topology Canvas node to reuse its context and linked stack. The copy has independent domains, databases, services, and subscriptions. Copied domains use placeholder `.example` names with auto-renew off. Renewal dates carry over for review, and copied costs start at zero until you enter the new amounts.
 
 ### Quick Search Command Palette

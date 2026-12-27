@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowDownToLine, ArrowUpRight, ArrowUpToLine, CalendarDays, Check, ClipboardPaste, ChevronDown, ChevronRight, Database, FlaskConical, FolderKanban, HardDrive, Keyboard, Languages, Link2, Network, Plus, RotateCcw, Search, SunMoon } from 'lucide-react'
-import { appendWorkspaceResources, deleteResource, duplicateProject, initializeWorkspace, readWorkspace, replaceWorkspace, restoreBackup, saveResource, setWorkspaceCurrency } from './storage'
+import { appendWorkspaceResources, deleteResource, duplicateProject, initializeWorkspace, readWorkspace, replaceWorkspace, reorderQueueProject, restoreBackup, saveResource, setWorkspaceCurrency } from './storage'
 import { defaultCurrency, kindLabels, localDate, makeResource, resourceKinds, type Currency, type Project, type Resource, type ResourceKind } from './model'
 import { makeDemo } from './demo'
 import { makePreset, presets } from './presets'
@@ -664,7 +664,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
             remindersEnabled={remindersEnabled} toggleReminders={toggleReminders}
             changeCurrency={(nextCurrency) => void changeCurrency(nextCurrency)} currencyDisabled={busy}
             filterExpiring={expiringRenewalsOnly} clearExpiringFilter={() => setExpiringRenewalsOnly(false)} />}
-          {ready && view === 'projects' && <ExecutionQueue resources={resources} today={today} now={now} create={() => create('project')}
+          {ready && view === 'projects' && <ExecutionQueue resources={resources} queueOrder={query?.workspace?.queueOrder} reorderProject={reorderQueueProject} today={today} now={now} create={() => create('project')}
             focusCanvas={focusCanvas} logContext={setQuickLog} copyHandoff={copyHandoff}
             copyMarkdown={copyMarkdown} duplicateProject={handleDuplicateProject} duplicateDisabled={busy} focus={viewFocus?.view === 'projects' ? viewFocus : null}
             loadStarterTemplate={() => setShowTemplates(true)} />}

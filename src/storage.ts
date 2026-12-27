@@ -2,11 +2,13 @@ import Dexie, { type Table } from 'dexie'
 import { currencySchema, defaultCurrency, exportSchema, isRenewal, pruneEdgeLabels, stripEmptyEndpoint, type Currency, type Database, type Domain, type Project, type Resource, type Service } from './model'
 import type { Backup } from './backupDiff'
 import { copyProjectStack } from './projectCopy'
+import { moveQueueOrder } from './queueOrder'
 
 interface Workspace {
   id: 'workspace'
   resources: Resource[]
   currency?: Currency
+  queueOrder?: string[]
 }
 
 interface ReminderReceipt {
@@ -61,8 +63,19 @@ export function restoreBackup(current: Backup, result: Backup, merge: boolean) {
     // Confirm the exact preview, including an empty workspace, before writing.
     const stored = await readWorkspace()
     if (stored?.currency !== current.currency || JSON.stringify(stored.resources) !== JSON.stringify(current.resources)) return false
-    await db.workspace.put({ id: 'workspace', resources, currency: result.currency })
+    await db.workspace.put({ id: 'workspace', resources, currency: result.currency, ...(merge && stored?.queueOrder ? { queueOrder: stored.queueOrder } : {}) })
     if (!merge) await db.reminders.clear()
+    return true
+  })
+}
+
+export function reorderQueueProject(sourceId: string, targetId: string) {
+  return db.transaction('rw', db.workspace, async () => {
+    const workspace = await readWorkspace()
+    if (!workspace) return false
+    const queueOrder = moveQueueOrder(workspace.resources, workspace.queueOrder, sourceId, targetId)
+    if (!queueOrder) return false
+    await db.workspace.update('workspace', { queueOrder })
     return true
   })
 }
