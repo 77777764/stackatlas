@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { presets, makePreset } from '../src/presets'
+import { presets, makePreset, presetSummary } from '../src/presets'
 import { exportSchema } from '../src/model'
 import { makeTranslator } from '../src/i18n'
 
@@ -13,6 +13,9 @@ test('starter presets keep the curated templates alongside the new examples', ()
     'Multi-Env App',
     'Self-Hosted Docker Stack',
     'IoT / Embedded Pipeline',
+    'SaaS with Payments',
+    'LLM / RAG App',
+    'Portfolio + Edge Functions',
   ])
   const indie = presets.find((p) => p.label === 'Indie SaaS')
   assert.ok(indie)
@@ -104,4 +107,31 @@ test('Multi-Env App preset links staging and production resources', () => {
   assert.deepEqual(project.serviceIds, services.map((r) => r.id))
   assert.deepEqual(databases.map((r) => r.environment).sort(), ['Prod', 'Staging'])
   assert.deepEqual(services.map((r) => r.environment).sort(), ['Prod', 'Staging'])
+})
+
+test('presets link their additional services and bills', () => {
+  const rag = presets.find((p) => p.label === 'LLM / RAG App')
+  assert.ok(rag)
+  const resources = makePreset(rag, t as never, new Date('2026-01-01T00:00:00.000Z'))
+  const project = resources.find((r) => r.kind === 'project')
+  const services = resources.filter((r) => r.kind === 'service')
+  const bills = resources.filter((r) => r.kind === 'subscription')
+  assert.ok(project)
+  assert.deepEqual(services.map((r) => [r.name, r.serviceType]), [['rag-app-chat-api', 'API'], ['rag-app-embeddings', 'Worker'], ['rag-app-answer-cache', 'Cache']])
+  assert.deepEqual(project.serviceIds, services.map((r) => r.id))
+  assert.deepEqual(bills.map((r) => [r.name, r.amount]), [['App and database hosting', 25], ['LLM API', 30]])
+  assert.deepEqual(project.subscriptionIds, [bills[1].id])
+  assert.equal(new Set(resources.map((r) => r.id)).size, resources.length)
+})
+
+test('the picker summary counts resources and spreads yearly costs over the months', () => {
+  const summary = (label: string) => {
+    const preset = presets.find((p) => p.label === label)
+    assert.ok(preset)
+    return presetSummary(preset, t as never)
+  }
+  assert.deepEqual(summary('Portfolio + Edge Functions'), { count: 5, monthly: 1, tags: ['Astro', 'Edge Functions'] })
+  assert.deepEqual(summary('Self-Hosted Homelab'), { count: 5, monthly: 6, tags: ['Docker Compose'] })
+  assert.equal(summary('Multi-Env App').count, 7)
+  assert.equal(summary('LLM / RAG App').count, 8)
 })

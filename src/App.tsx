@@ -4,7 +4,7 @@ import { ArrowDownToLine, ArrowUpRight, ArrowUpToLine, CalendarDays, Check, Clip
 import { appendWorkspaceResources, deleteResource, duplicateProject, initializeWorkspace, observeResourceChanges, readWorkspace, replaceWorkspace, restoreResourceSnapshot, reorderQueueProject, restoreBackup, saveResource, setWorkspaceCurrency } from './storage'
 import { defaultCurrency, kindLabels, localDate, makeResource, resourceKinds, type Currency, type Project, type Resource, type ResourceKind } from './model'
 import { makeDemo } from './demo'
-import { makePreset, presets } from './presets'
+import { makePreset, presets, presetSummary } from './presets'
 import { describeBackupError, EncryptedBackupError, exportWorkspace, exportWorkspaceEncrypted, readBackup, readBackupFile, type EncryptedBackup } from './files'
 import { decodeSnapshot, encodeSnapshot, SnapshotTooLargeError, snapshotFromHash, snapshotUrl, type Snapshot } from './snapshot'
 import { checkReminders } from './reminders'
@@ -410,6 +410,19 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
     }
   }
 
+  function openTemplate(preset: (typeof presets)[number]) {
+    if (!ready || busy) return
+    const replacement = { resources: makePreset(preset, t) }
+    setShowTemplates(false)
+    void replace(replacement, 'Template opened', () => setConfirmation({
+      title: 'Open this template as a new workspace?',
+      detail: 'This replaces all saved resources with the {count} resources of the template. Export JSON first to keep a backup.',
+      label: 'Replace workspace',
+      replacement,
+      message: 'Template opened',
+    }))
+  }
+
   async function confirmBackup(result: Backup, merge: boolean) {
     if (!backupPreview || busy) return
     setBusy(true)
@@ -780,10 +793,19 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
       </Modal>}
       {showTemplates && <Modal close={() => { if (!busy) setShowTemplates(false) }} labelledBy="template-heading">
         <header><h2 id="template-heading">{t('Workspace templates')}</h2><CloseButton onClick={() => { if (!busy) setShowTemplates(false) }} /></header>
-        <p>{t('Add an example project and its dependencies without replacing your workspace. Costs are illustrative.')}</p>
-        <div className="confirm-actions template-actions">{presets.map((preset) =>
-          <button key={preset.slug} className="button" type="button" disabled={busy} onClick={() => void addTemplate(preset)}>{t(preset.label)}</button>
-        )}</div>
+        <p>{t('Add an example project to your workspace, or open it as a new workspace. Costs are illustrative.')}</p>
+        <ul className="template-list">{presets.map((preset) => {
+          const summary = presetSummary(preset, t)
+          const headingId = `template-${preset.slug}`
+          return <li key={preset.slug} aria-labelledby={headingId}>
+            <div><h3 id={headingId}>{t(preset.label)}</h3><span className="template-summary">{t('{count} resources · {amount} / month', { count: summary.count, amount: money(summary.monthly) })}</span></div>
+            <div className="tag-row">{summary.tags.map((tag) => <span className="node-tag" key={tag}>{tag}</span>)}</div>
+            <div className="confirm-actions template-actions">
+              <button className="button" type="button" aria-describedby={headingId} disabled={busy} onClick={() => void addTemplate(preset)}>{t('Add to workspace')}</button>
+              <button className="button" type="button" aria-describedby={headingId} disabled={busy} onClick={() => openTemplate(preset)}>{t('Open as new workspace')}</button>
+            </div>
+          </li>
+        })}</ul>
       </Modal>}
       {canSearch && commandPaletteOpen && <Suspense fallback={null}>
         <CommandPalette resources={resources} onClose={() => setCommandPaletteOpen(false)} onSelectQueue={focusQueue} onSelectTopology={focusCanvas} onAction={runCommand} />
