@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowDownToLine, ArrowUpRight, ArrowUpToLine, CalendarDays, Check, ClipboardPaste, ChevronDown, ChevronRight, Database, FlaskConical, FolderKanban, HardDrive, Keyboard, Languages, Link2, Network, Plus, RotateCcw, Search, SunMoon } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpRight, ArrowUpToLine, CalendarDays, Check, ClipboardPaste, ChevronDown, ChevronRight, Database, FlaskConical, FolderKanban, HardDrive, Keyboard, Languages, Link2, Network, Plus, QrCode, RotateCcw, Search, SunMoon } from 'lucide-react'
 import { appendWorkspaceResources, deleteResource, duplicateProject, initializeWorkspace, observeResourceChanges, readWorkspace, replaceWorkspace, restoreResourceSnapshot, reorderQueueProject, restoreBackup, saveResource, setWorkspaceCurrency } from './storage'
 import { defaultCurrency, kindLabels, localDate, makeResource, resourceKinds, type Currency, type Project, type Resource, type ResourceKind } from './model'
 import { makeDemo } from './demo'
@@ -18,6 +18,7 @@ import { ExecutionQueue } from './ExecutionQueue'
 import { formatHandoff, formatProjectMarkdown, type ProjectMarkdownOptions } from './handoff'
 import { QuickContext } from './ProjectContext'
 import { ResourceDrawer } from './ResourceDrawer'
+import { SnapshotQr } from './SnapshotQr'
 import { CloseButton, KindIcon, Modal } from './ui'
 import { shortcutGuide, viewShortcuts, workspaceShortcut } from './shortcuts'
 import type { CommandAction } from './CommandPalette'
@@ -157,6 +158,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
   const [viewFocus, setViewFocus] = useState<{ view: 'topology' | 'projects'; id: string } | null>(null)
   const [confirmation, setConfirmation] = useState<{ title: Message; detail: Message; label: Message; replacement: WorkspaceReplacement; message: Message; destructive?: boolean; after?: () => void } | null>(null)
   const [backupPreview, setBackupPreview] = useState<{ current: Backup; backup: Backup } | null>(null)
+  const [qrLink, setQrLink] = useState<string | null>(null)
   const [snapshotPreview, setSnapshotPreview] = useState<Snapshot | null>(null)
   const [toast, setToast] = useState<{ message: Message; error?: boolean; backupError?: unknown } | null>(null)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
@@ -182,7 +184,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
   const resources = query?.workspace?.resources ?? emptyResources
   const ready = Boolean(query?.workspace && !query.error)
   const passphraseDialogOpen = encryptExport || Boolean(decrypting)
-  const canSearch = ready && !busy && !selection && !quickLog && !showTemplates && !backupPreview && !confirmation && !showShortcuts && !pasting && !infrastructurePreview && !passphraseDialogOpen
+  const canSearch = ready && !busy && !selection && !quickLog && !showTemplates && !qrLink && !backupPreview && !confirmation && !showShortcuts && !pasting && !infrastructurePreview && !passphraseDialogOpen
   const today = localDate(new Date(now))
   const active = views[view]
 
@@ -542,6 +544,20 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
     }
   }
 
+  async function showQrCode() {
+    if (!ready || busy) return
+    try {
+      setQrLink(snapshotUrl(await encodeSnapshot(resources, currency)))
+    } catch (error) {
+      setToast({
+        message: error instanceof SnapshotTooLargeError
+          ? 'This workspace is too large for a QR code. Copy the shareable link or export JSON instead.'
+          : 'The QR code could not be created.',
+        error: true,
+      })
+    }
+  }
+
   function dismissSnapshot() {
     setSnapshotPreview(null)
     window.history.replaceState(null, '', '#projects')
@@ -702,6 +718,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
             <button className="button demo-button" type="button" disabled={!ready || busy} onClick={loadDemo}><FlaskConical size={15} />{t('Load Demo Stack')}</button>
             <button className="button" type="button" disabled={!ready || busy} onClick={() => { exportWorkspace(resources, currency); setToast({ message: 'Workspace exported' }) }}><ArrowDownToLine size={15} />{t('Export JSON')}</button>
             <button className="button" type="button" disabled={!ready || busy} onClick={() => void copyShareableLink()}><Link2 size={15} />{t('Copy shareable link')}</button>
+            <button className="button" type="button" disabled={!ready || busy} onClick={() => void showQrCode()}><QrCode size={15} />{t('Show QR code')}</button>
             <button className="button" type="button" disabled={!ready || busy} onClick={() => { setEncryptExport(true); setPassphrase(''); setPassphraseConfirm(''); setPassphraseError(null) }}>{t('Export encrypted JSON')}</button>
             <button className="button" type="button" disabled={!ready || busy} onClick={() => input.current?.click()}><ArrowUpToLine size={15} />{t('Import JSON')}</button>
             <input ref={input} className="hidden" type="file" accept=".json,application/json" aria-label={t('Choose JSON backup')} onChange={(event) => void importFile(event)} />
@@ -798,6 +815,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
       {infrastructurePreview && <InfrastructurePreview preview={infrastructurePreview.data}
         projects={infrastructurePreview.pasteProjectId === undefined ? undefined : resources.filter((resource) => resource.kind === 'project')}
         initialProjectId={infrastructurePreview.pasteProjectId} busy={busy} close={() => { if (!busy) setInfrastructurePreview(null) }} add={(additions, projectId) => void appendInfrastructure(additions, projectId)} />}
+      {qrLink && <SnapshotQr link={qrLink} close={() => setQrLink(null)} />}
       {backupPreview && <BackupPreview {...backupPreview} busy={busy} close={() => { if (!busy) setBackupPreview(null) }} confirm={confirmBackup} />}
       {confirmation && <Modal close={() => { if (!busy) setConfirmation(null) }} labelledBy="confirm-heading">
         <header><h2 id="confirm-heading">{t(confirmation.title)}</h2><CloseButton onClick={() => { if (!busy) setConfirmation(null) }} /></header>
