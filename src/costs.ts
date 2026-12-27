@@ -1,5 +1,28 @@
 import { isHostingSubscription } from './handoff'
-import type { Resource } from './model'
+import { daysUntil, isRenewal, renewalDate, type Renewal, type Resource } from './model'
+
+/** What a bill costs per year, whatever its billing cycle. */
+export function annualCost(item: Renewal) {
+  return item.kind === 'domain' ? item.annualCost : item.amount * (item.cycle === 'Monthly' ? 12 : 1)
+}
+
+/** Paid domains and subscriptions, most expensive per year first. */
+export function billsByCost(resources: readonly Resource[]) {
+  return resources.filter(isRenewal).filter((item) => annualCost(item) > 0)
+    .sort((a, b) => annualCost(b) - annualCost(a) || a.name.localeCompare(b.name))
+}
+
+/**
+ * Bills that charge a whole year at once within the next `days` days, soonest
+ * first. Monthly bills are left out: they cost the same every month.
+ */
+export function renewalSpikes(resources: readonly Resource[], today: string, days = 30) {
+  return billsByCost(resources).filter((item) => {
+    if (item.kind === 'subscription' && item.cycle === 'Monthly') return false
+    const left = daysUntil(renewalDate(item), today)
+    return left >= 0 && left <= days
+  }).sort((a, b) => renewalDate(a).localeCompare(renewalDate(b)))
+}
 
 export function recurringCosts(resources: readonly Resource[]) {
   const databasePlans = new Set(resources.flatMap((item) => item.kind === 'database' ? item.subscriptionIds : []))
@@ -7,9 +30,9 @@ export function recurringCosts(resources: readonly Resource[]) {
 
   // Count each bill once, even when several resources share the same subscription.
   for (const item of resources) {
-    if (item.kind === 'domain') costs.domains += item.annualCost
+    if (item.kind === 'domain') costs.domains += annualCost(item)
     if (item.kind !== 'subscription') continue
-    const annual = item.amount * (item.cycle === 'Monthly' ? 12 : 1)
+    const annual = annualCost(item)
     if (isHostingSubscription(item)) costs.hosting += annual
     else if (databasePlans.has(item.id)) costs.databases += annual
     else costs.other += annual
