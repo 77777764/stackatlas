@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canExportPng, defaultExportPadding, exportPadding, makeTopologyMermaid, makeTopologySvg, maxExportPadding, type ExportNode, type MermaidNode } from '../src/topologyExport'
+import { canExportPng, defaultExportPadding, exportPadding, makeTopologyMermaid, makeTopologySvg, placeEdgeBadge, maxExportPadding, type ExportNode, type MermaidNode } from '../src/topologyExport'
 import { autoLayout, withPositions } from '../src/layout'
 
 const palette = {
@@ -150,4 +150,73 @@ test('Mermaid export drops unknown and duplicate edges and duplicate nodes', () 
 
 test('Mermaid export returns null for an empty graph', () => {
   assert.equal(makeTopologyMermaid([], []), null)
+})
+
+test('Mermaid includes optional edge labels without breaking the pipe delimiter', () => {
+  const nodes = [mermaidNode('app', 'project', 'App'), mermaidNode('db', 'database', 'Database')]
+  const result = makeTopologyMermaid(nodes, [{ source: 'app', target: 'db', label: 'SQL | "quoted" <tag>' }])
+  assert.match(result!, /n0 -->\|SQL #124; #34;quoted#34; #60;tag#62;\| n1/)
+  assert.match(makeTopologyMermaid(nodes, [{ source: 'app', target: 'db' }])!, /n0 --> n1/)
+})
+
+test('SVG export shows a safe edge label so PNG snapshots inherit it', () => {
+  const result = makeTopologySvg([node('a', 0, 0), node('b', 240, 0)], [
+    { source: 'a', target: 'b', label: 'HTTP & <tag>' },
+  ], palette)
+  assert.ok(result)
+  assert.match(result.svg, /HTTP &amp; &lt;tag&gt;/)
+  assert.doesNotMatch(result.svg, /HTTP & <tag>/)
+})
+
+test('edge badges avoid all cards in default, vertical and overlapping layouts', () => {
+  const cases = [
+    [node('a', 0, 0), node('b', 240, 0)],
+    [node('a', 0, 0), node('b', 0, 132)],
+    [node('a', 0, 0), node('b', 80, 30), node('c', -50, -70)],
+  ]
+  for (const nodes of cases) {
+    for (const label of ['Postgres', 'x'.repeat(40), '😀'.repeat(20)]) {
+      const result = makeTopologySvg(nodes, [{ source: 'a', target: 'b', label }], palette, { padding: 0 })
+      assert.ok(result)
+      const match = result.svg.match(/<g class="edge-badge"><rect x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"/)
+      assert.ok(match, 'expected a label badge')
+      const [x, y, width, height] = match.slice(1).map(Number)
+      for (const card of nodes) {
+        assert.ok(x + width <= card.x || x >= card.x + 195 || y + height <= card.y || y >= card.y + 80,
+          'badge must not cover a card')
+      }
+      const viewBox = result.svg.match(/viewBox="([^"]+)"/)![1].split(' ').map(Number)
+      assert.ok(x >= viewBox[0] && y >= viewBox[1])
+      assert.ok(x + width <= viewBox[0] + viewBox[2] && y + height <= viewBox[1] + viewBox[3])
+    }
+  }
+})
+
+test('overlapping edge badges reserve distinct locations and displaced badges keep a leader', () => {
+  const result = makeTopologySvg([node('a', 0, 0), node('b', 240, 0)], [
+    { source: 'a', target: 'b', label: 'Postgres' },
+    { source: 'a', target: 'b', label: 'REST' },
+  ], palette)
+  assert.ok(result)
+  const badges = [...result.svg.matchAll(/<g class="edge-badge"><rect x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"/g)]
+    .map((match) => match.slice(1).map(Number))
+  assert.equal(badges.length, 2)
+  const [[ax, ay, aw, ah], [bx, by, bw, bh]] = badges
+  assert.ok(ax + aw <= bx || bx + bw <= ax || ay + ah <= by || by + bh <= ay)
+  assert.match(result.svg, /class="edge-badge-leader"/)
+})
+
+test('live edge badges prefer a clear gap inside the card layout', () => {
+  const obstacles = [
+    { x: 0, y: 0, width: 195, height: 80 },
+    { x: 240, y: 0, width: 195, height: 80 },
+    { x: 600, y: 132, width: 195, height: 80 },
+  ]
+  const text = 'x'.repeat(40)
+  const nearest = placeEdgeBadge(text, 217.5, 40, obstacles)
+  assert.ok(nearest.y + nearest.height <= 0)
+  const bounded = placeEdgeBadge(text, 217.5, 40, obstacles, { top: 0, bottom: 212 })
+  assert.ok(bounded.y >= 80)
+  assert.ok(bounded.y + bounded.height <= 212)
+  assert.deepEqual(placeEdgeBadge(text, 217.5, 40, obstacles.slice(0, 2), { top: 0, bottom: 80 }), nearest)
 })

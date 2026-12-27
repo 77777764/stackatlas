@@ -4,7 +4,7 @@ import { exportReminder } from './files'
 import { displayChoice, displayError } from './i18n'
 import { hasSensitiveUrlName, inferNodeFromUrl, type InferredNode } from './inferNodeFromUrl'
 import { usePreferences } from './preferences'
-import { contextLimit, cycles, databaseStatuses, engines, environments, getStatus, isRenewal, kindLabels, makeResource, projectLinks, projectStatuses, resourceKinds, resourceSchema, serviceTypes, type Currency, type Project, type Resource, type ResourceKind } from './model'
+import { contextLimit, cycles, databaseStatuses, edgeLabel, edgeLabelLimit, outgoingTargets, pruneEdgeLabels, engines, environments, getStatus, isRenewal, kindLabels, makeResource, projectLinks, projectStatuses, resourceKinds, resourceSchema, serviceTypes, type Currency, type Project, type Resource, type ResourceKind } from './model'
 import { Badge, CloseButton, KindIcon, Modal, kindIcons } from './ui'
 import { demoText } from './demo'
 import { LastTouched } from './ProjectContext'
@@ -74,6 +74,8 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
   const databases = resources.filter((item) => item.kind === 'database')
   const services = resources.filter((item) => item.kind === 'service')
   const subscriptions = resources.filter((item) => item.kind === 'subscription')
+  const targets = new Set(outgoingTargets(draft))
+  const labeledTargets = resources.filter(({ id }) => targets.has(id))
   const linkedProjects = draft.kind === 'project' ? [] : projects.filter((project) => projectLinks(project, resources).some((linked) => (
     linked.id === draft.id || (draft.kind === 'subscription' && 'subscriptionIds' in linked && linked.subscriptionIds.includes(draft.id))
   )))
@@ -174,6 +176,12 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
     }
   }
 
+  function editEdgeLabel(targetId: string, label: string) {
+    const edgeLabels = (draft.edgeLabels ?? []).filter((edge) => edge.targetId !== targetId)
+    if (label) edgeLabels.push({ targetId, label })
+    setDraft({ ...draft, edgeLabels })
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (working) return
@@ -181,7 +189,8 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
       setError(t('Remove credentials, query parameters and fragments from the resource name before saving.'))
       return
     }
-    const result = resourceSchema.safeParse(draft.kind === 'domain' ? { ...draft, name: draft.name.trim().toLowerCase() } : draft)
+    const cleaned = pruneEdgeLabels(draft)
+    const result = resourceSchema.safeParse(cleaned.kind === 'domain' ? { ...cleaned, name: cleaned.name.trim().toLowerCase() } : cleaned)
     if (!result.success) {
       const issue = result.error.issues[0]
       const labels = {
@@ -191,7 +200,7 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
         nextSteps: 'Next step', pauseReason: 'Pause reason', databaseIds: 'Linked databases', serviceIds: 'Linked services', subscriptionIds: 'Linked subscriptions',
         engine: 'Engine', environment: 'Environment', provider: 'Provider', cycle: 'Billing cycle',
         amount: 'Amount ({currency})', billsOn: 'Next billing date', notes: 'Notes', serviceType: 'Service type',
-        url: 'Endpoint URL',
+        url: 'Endpoint URL', edgeLabels: 'Connection labels',
       } as const
       const field = labels[String(issue.path[0]) as keyof typeof labels] ?? 'Resource'
       setError(t('Invalid value at {field}. {detail}', {
@@ -313,6 +322,12 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
               </div>
               <Field label={t('Next billing date')}><input required type="date" value={draft.billsOn} onChange={(event) => setDraft({ ...draft, billsOn: event.target.value })} /></Field>
             </>}
+            {labeledTargets.length > 0 && <fieldset className="link-field">
+              <legend>{t('Connection labels')}</legend>
+              {labeledTargets.map((target) => <Field key={target.id} label={t('Label for {name}', { name: target.name })}>
+                <input maxLength={edgeLabelLimit} value={edgeLabel(draft, target.id) ?? ''} placeholder="HTTP, gRPC, TCP, SQL" onChange={(event) => editEdgeLabel(target.id, event.target.value)} />
+              </Field>)}
+            </fieldset>}
             <Field label={t('Notes')}><textarea maxLength={contextLimit} value={demoText(draft.id, draft.notes, t)} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} rows={3} placeholder={draft.kind === 'database' || draft.kind === 'service' ? t('Organizational metadata only. Leave out credentials.') : undefined} /></Field>
           </fieldset>
           {existing && resource.kind === 'project' && <>

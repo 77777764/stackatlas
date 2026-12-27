@@ -22,7 +22,12 @@ export const currencySchema = z.enum(currencies)
 export type Currency = z.infer<typeof currencySchema>
 export const defaultCurrency: Currency = 'USD'
 
-const commonFields = { id: idSchema, name: nameSchema, notes: notesSchema }
+export const edgeLabelLimit = 40
+const edgeLabelsSchema = z.array(z.strictObject({
+  targetId: idSchema,
+  label: z.string().trim().min(1).max(edgeLabelLimit).regex(/^[^\u0000-\u001f\u007f]+$/),
+})).optional()
+const commonFields = { id: idSchema, name: nameSchema, notes: notesSchema, edgeLabels: edgeLabelsSchema }
 const linkIds = z.array(idSchema)
 const repositorySchema = z.string().trim().max(500).refine((value) => {
   if (!value) return true
@@ -133,6 +138,25 @@ export const kindLabels = {
   subscription: { name: 'Subscription', plural: 'Subscriptions', graph: 'Infra / Subscriptions', add: 'Add subscription', create: 'New subscription' },
 } as const satisfies Record<ResourceKind, { name: string; plural: string; graph: string; add: string; create: string }>
 
+export function outgoingTargets(resource: Resource): string[] {
+  if (resource.kind === 'domain') return resource.projectId ? [resource.projectId] : []
+  if (resource.kind === 'project') return [...resource.databaseIds, ...resource.serviceIds ?? [], ...resource.subscriptionIds]
+  return 'subscriptionIds' in resource ? resource.subscriptionIds : []
+}
+
+export function edgeLabel(resource: Resource, targetId: string) {
+  return resource.edgeLabels?.find((edge) => edge.targetId === targetId)?.label
+}
+
+export function pruneEdgeLabels(resource: Resource): Resource {
+  if (!resource.edgeLabels) return resource
+  const targets = new Set(outgoingTargets(resource))
+  const edgeLabels = resource.edgeLabels.filter(({ targetId, label }) => targets.has(targetId) && label.trim())
+  const result: Resource = { ...resource, edgeLabels }
+  if (!edgeLabels.length) delete result.edgeLabels
+  return result
+}
+
 export const exportSchema = z.strictObject({
   // The producer name can change independently of the backup structure.
   format: z.string().regex(/^[a-z0-9-]{1,64}$/),
@@ -147,6 +171,11 @@ export const exportSchema = z.strictObject({
   }
 
   resources.forEach((resource, index) => {
+    const targets = new Set(outgoingTargets(resource))
+    const labeled = resource.edgeLabels?.map(({ targetId }) => targetId) ?? []
+    if (new Set(labeled).size !== labeled.length || labeled.some((id) => !targets.has(id))) {
+      context.addIssue({ code: 'custom', path: ['resources', index, 'edgeLabels'], message: 'Edge labels must reference distinct outgoing links.' })
+    }
     const checkLinks = (ids: string[], kind: ResourceKind, field: string) => {
       if (new Set(ids).size !== ids.length || ids.some((id) => byId.get(id)?.kind !== kind)) {
         context.addIssue({ code: 'custom', path: ['resources', index, field], message: 'Links must reference distinct resources of the expected kind.' })

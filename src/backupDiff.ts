@@ -51,7 +51,7 @@ export function backupDiff(before: Resource[], after: Resource[]) {
   }
   for (const item of remaining.values()) counts(item).removed++
 
-  // Links have no editable fields. A new destination removes one link and adds another.
+  // A label change updates the source resource; a new destination removes one link and adds another.
   const removed = links(before)
   let added = 0
   for (const link of links(after)) if (!removed.delete(link)) added++

@@ -38,7 +38,10 @@ const repository = (value) => {
   }
 }
 
-const common = { id, name: text(120, 1), notes: text(3000) }
+const edgeLabels = optional((value) => Array.isArray(value) && value.every((entry) => fieldsValid(entry, {
+  targetId: id, label: (label) => text(40, 1)(label) && /^[^\u0000-\u001f\u007f]+$/.test(label.trim()),
+})))
+const common = { id, name: text(120, 1), notes: text(3000), edgeLabels }
 const shapes = {
   domain: {
     ...common,
@@ -99,6 +102,15 @@ function validate(data) {
     }
   }
   data.resources.forEach((resource, index) => {
+    const targets = new Set([
+      ...(resource.kind === 'domain' && resource.projectId ? [resource.projectId] : []),
+      ...(resource.kind === 'project' ? [...resource.databaseIds, ...resource.serviceIds ?? []] : []),
+      ...resource.subscriptionIds ?? [],
+    ])
+    const labeled = resource.edgeLabels?.map(({ targetId }) => targetId) ?? []
+    if (new Set(labeled).size !== labeled.length || labeled.some((target) => !targets.has(target))) {
+      throw new Error(`resources[${index}].edgeLabels must reference distinct outgoing links.`)
+    }
     if (resource.kind === 'domain' && resource.projectId) checkLinks([resource.projectId], 'project', `resources[${index}].projectId`)
     if (resource.kind === 'project') {
       checkLinks(resource.databaseIds, 'database', `resources[${index}].databaseIds`)
