@@ -84,9 +84,9 @@ function ConnectionLabelEdge({ id, label, data, sourceX, sourceY, sourcePosition
     <BaseEdge id={id} path={path} markerStart={markerStart} markerEnd={markerEnd} style={style} interactionWidth={interactionWidth} />
     {badge && <>
       {(Math.abs(labelX - centerX) > 1 || Math.abs(labelY - centerY) > 1) &&
-        <line className="edge-badge-leader" x1={labelX} y1={labelY} x2={centerX} y2={centerY} stroke={style?.stroke} strokeWidth={1} strokeDasharray="2 2" pointerEvents="none" />}
+        <line className="edge-badge-leader" x1={labelX} y1={labelY} x2={centerX} y2={centerY} stroke={style?.stroke} strokeWidth={1} strokeDasharray="2 2" opacity={style?.opacity} pointerEvents="none" />}
       <EdgeLabelRenderer>
-        <svg className="edge-badge" width={badge.width} height={badge.height} style={{ position: 'absolute', left: badge.x, top: badge.y, pointerEvents: 'none' }}>
+        <svg className="edge-badge" width={badge.width} height={badge.height} style={{ position: 'absolute', left: badge.x, top: badge.y, pointerEvents: 'none', opacity: style?.opacity }}>
           <rect width={badge.width} height={badge.height} rx={4} fill="var(--surface)" />
           <text x={badge.width / 2} y={badge.height / 2} fontSize={11} fontFamily="monospace" textLength={badge.width - 10} lengthAdjust="spacingAndGlyphs" dominantBaseline="central" textAnchor="middle" fill="var(--text)">{label}</text>
         </svg>
