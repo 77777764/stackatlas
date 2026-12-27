@@ -47,6 +47,8 @@ PORT=4300 npx stackatlas --no-open
 
 Run `doctor` to check your environment before starting the server. It prints the Node.js version (StackAtlas requires Node.js 22.12 or later), the local storage location, the configured host and port, and whether that port is free or in use. Local storage is your browser's IndexedDB database `stackatlas` for the `http://<host>:<port>` origin — there is no server-side data file, so reuse the same host and port or export and import a backup to move a workspace between origins.
 
+After the first visit, StackAtlas works offline and the browser can install it as an app. **Ready to use offline** appears once every file is cached. Updates replace only those cached files. Your workspace is in IndexedDB, which they do not touch.
+
 ```sh
 npx stackatlas doctor
 npx stackatlas doctor --host 127.0.0.1 --port 4300

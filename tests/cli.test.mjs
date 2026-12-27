@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -160,5 +161,17 @@ test('the server honours PORT and --host when the build is present', { skip: !ex
       child.kill()
       await once(child, 'exit').catch(() => {})
     }
+  }
+})
+
+test('the build has the app icons its manifest declares', { skip: !existsSync(distIndex) && 'run npm run build first' }, async () => {
+  const manifest = JSON.parse(await readFile(new URL('../dist/manifest.webmanifest', import.meta.url), 'utf8'))
+  const icons = manifest.icons.filter(({ type }) => type === 'image/png')
+  assert.deepEqual(icons.map(({ sizes, purpose }) => `${sizes} ${purpose}`), ['192x192 any', '512x512 any', '512x512 maskable'])
+  const worker = await readFile(new URL('../dist/sw.js', import.meta.url), 'utf8')
+  for (const { src, sizes } of icons) {
+    const png = await readFile(new URL(`../dist/${src}`, import.meta.url))
+    assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, sizes)
+    assert.ok(worker.includes(src.replace('./', '')), `${src} is available offline`)
   }
 })
