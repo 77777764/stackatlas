@@ -2,8 +2,9 @@ import { resourceNameLimit, shortTextLimit, type Database, type Project, type Re
 
 export const infrastructureFileLimit = 1024 * 1024
 export const infrastructureNodeLimit = 100
+const portLimit = 20
 
-export type NodeSpec = { name: string } & (
+export type NodeSpec = { name: string; ports?: string[] } & (
   | { kind: 'service'; serviceType: Service['serviceType'] }
   | { kind: 'database'; engine: Database['engine'] }
 )
@@ -79,10 +80,29 @@ export function parseTerraformState(text: string): NodeSpec[] {
   return nodes
 }
 
+/** Format a port as `published:target`, without host addresses. Ports set through variables are left out. */
+function portLabel(target: string, published = '', protocol = ''): string | undefined {
+  const port = /^\d{1,5}(?:-\d{1,5})?$/
+  if (!port.test(target)) return undefined
+  return (port.test(published) ? `${published}:` : '') + target + (/^(?:udp|sctp)$/i.test(protocol) ? `/${protocol.toLowerCase()}` : '')
+}
+
+/** Read `[[host:]published:]target[/protocol]`. */
+function shortPort(value: string): string | undefined {
+  const [ports, protocol] = value.split('/')
+  const [target, published] = ports.split(':').reverse()
+  return portLabel(target, published, protocol)
+}
+
+function withPorts(node: NodeSpec, labels: (string | undefined)[]): NodeSpec {
+  const ports = [...new Set(labels.filter((label) => label !== undefined))].slice(0, portLimit)
+  return ports.length ? { ...node, ports } : node
+}
+
 /** Inspect only direct YAML mappings. Aliases, environment, commands, and external includes are never resolved. */
 export async function parseCompose(text: string): Promise<NodeSpec[]> {
   if (new TextEncoder().encode(text).byteLength > infrastructureFileLimit) throw new InfrastructureImportError('file-size')
-  const { isMap, isScalar, parseDocument } = await import('yaml')
+  const { isMap, isScalar, isSeq, parseDocument } = await import('yaml')
   let document: ReturnType<typeof parseDocument>
   try { document = parseDocument(text, { version: '1.2', schema: 'core', stringKeys: true }) }
   catch { throw new InfrastructureImportError('syntax') }
@@ -96,18 +116,41 @@ export async function parseCompose(text: string): Promise<NodeSpec[]> {
     const label = isScalar(key) ? name(key.value, /^[a-zA-Z0-9._-]+$/) : undefined
     if (!label || !isMap(value)) continue
     const image = value.get('image')
-    const match = typeof image === 'string' && /^(?:docker\.io\/(?:library\/)?)?(postgres|mysql|mariadb|mongo|redis)(?=[:@]|$)/.exec(image)
-    const engines = { postgres: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB', mongo: 'MongoDB' } as const
-    if (match && match[1] !== 'redis') {
-      nodes.push({ kind: 'database', name: label, engine: engines[match[1] as keyof typeof engines] })
-    } else {
-      nodes.push({ kind: 'service', name: label, serviceType: match ? 'Cache' : 'API' })
-    }
+    const data = typeof image === 'string' ? dataImages.get(officialImage(image)) : undefined
+    const list = value.get('ports', true)
+    const ports = isSeq(list) ? list.items.map((item) => {
+      if (isScalar(item)) return shortPort(String(item.value))
+      if (!isMap(item)) return undefined
+      const [target, published, protocol] = ['target', 'published', 'protocol'].map((key) => String(item.get(key) ?? ''))
+      return portLabel(target, published, protocol)
+    }) : []
+    nodes.push(withPorts(data ? { ...data, name: label } : { kind: 'service', name: label, serviceType: 'API' }, ports))
     if (nodes.length > infrastructureNodeLimit) throw new InfrastructureImportError('node-limit')
   }
   if (!nodes.length) throw new InfrastructureImportError('empty')
   return nodes
 }
+
+/** Name of a Docker official image without its tag, or the full repository path of any other image. */
+function officialImage(image: string): string {
+  return image.replace(/@.*$/, '').replace(/:[^/]*$/, '').replace(/^docker\.io\//, '').replace(/^library\//, '')
+}
+
+const dataImages = new Map<string, NodeSpec>([
+  ['postgres', { kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL' }],
+  ['mysql', { kind: 'database', name: 'MySQL', engine: 'MySQL' }],
+  ['mariadb', { kind: 'database', name: 'MariaDB', engine: 'MariaDB' }],
+  ['mongo', { kind: 'database', name: 'MongoDB', engine: 'MongoDB' }],
+  ['redis', { kind: 'service', name: 'Redis', serviceType: 'Cache' }],
+])
+
+const stackImages = new Map<string, string>([
+  ['node', 'Node.js'], ['oven/bun', 'Bun'], ['denoland/deno', 'Deno'], ['python', 'Python'], ['golang', 'Go'],
+  ['rust', 'Rust'], ['ruby', 'Ruby'], ['php', 'PHP'], ['composer', 'PHP'], ['eclipse-temurin', 'Java'],
+  ['openjdk', 'Java'], ['maven', 'Java'], ['gradle', 'Java'], ['elixir', 'Elixir'],
+  ['mcr.microsoft.com/dotnet/sdk', '.NET'], ['mcr.microsoft.com/dotnet/aspnet', '.NET'],
+  ['mcr.microsoft.com/dotnet/runtime', '.NET'], ['nginx', 'Nginx'], ['httpd', 'Apache'], ['caddy', 'Caddy'],
+])
 
 type Detected = { stack: string; nodes: NodeSpec[]; projectName?: string }
 
@@ -242,6 +285,61 @@ export function parseEnvExample(text: string): Detected {
   return { stack: 'Node.js', nodes: unique }
 }
 
+/** Join continued lines and drop comments and heredoc bodies, which may contain text that looks like an instruction. */
+function dockerInstructions(text: string): string[] {
+  const escape = /^\s*#\s*escape\s*=\s*`/im.test(text.split(/\r?\n/, 3).join('\n')) ? '`' : '\\'
+  const instructions: string[] = []
+  let current = ''
+  let heredocs: string[] = []
+  for (const line of text.split(/\r?\n/)) {
+    if (heredocs.length) {
+      if (line.replace(/^\t+/, '') === heredocs[0]) heredocs.shift()
+      continue
+    }
+    if (/^\s*(?:#|$)/.test(line)) continue
+    const trimmed = line.trim()
+    if (trimmed.endsWith(escape)) {
+      current += trimmed.slice(0, -1) + ' '
+      continue
+    }
+    current += trimmed
+    instructions.push(current)
+    if (/^(?:RUN|COPY|ADD)\s/i.test(current)) {
+      heredocs = [...current.matchAll(/(?<!<)<<-?(["']?)([A-Za-z_]\w*)\1/g)].map((match) => match[2])
+    }
+    current = ''
+  }
+  if (current) instructions.push(current)
+  return instructions
+}
+
+/** Read FROM and EXPOSE only; build arguments, environment, labels and commands are never copied. */
+export function parseDockerfile(text: string): Detected {
+  checkSize(text)
+  type Stage = { image: string; ports: (string | undefined)[] }
+  const stages = new Map<string, Stage>()
+  const labels: string[] = []
+  let last: Stage | undefined
+  for (const instruction of dockerInstructions(text)) {
+    const [keyword, ...words] = instruction.split(/\s+/)
+    if (/^FROM$/i.test(keyword)) {
+      const [image, as, alias] = words.filter((word) => !word.startsWith('--'))
+      if (!image) throw new InfrastructureImportError('syntax')
+      // A stage built on an earlier one keeps its base image and exposed ports.
+      const parent = stages.get(image.toLowerCase())
+      last = parent ? { image: parent.image, ports: [...parent.ports] } : { image: officialImage(image), ports: [] }
+      if (/^as$/i.test(as ?? '') && alias) stages.set(alias.toLowerCase(), last)
+      const label = stackImages.get(last.image)
+      if (label) labels.push(label)
+    } else if (/^EXPOSE$/i.test(keyword)) {
+      last?.ports.push(...words.map(shortPort))
+    }
+  }
+  if (!last) throw new InfrastructureImportError('format')
+  const node = dataImages.get(last.image) ?? { kind: 'service', name: 'Docker container', serviceType: 'API' }
+  return { stack: labels.length ? stackLabel(labels) : 'Docker', nodes: [withPorts(node, last.ports)] }
+}
+
 /** Route by the first declaration, so Compose environment entries stay inside YAML. */
 export async function parsePastedInfrastructure(text: string): Promise<Detected> {
   checkSize(text)
@@ -249,6 +347,7 @@ export async function parsePastedInfrastructure(text: string): Promise<Detected>
   if (!first) throw new InfrastructureImportError('empty')
   if (first.startsWith('{')) return parsePackageJson(text)
   if (/^(?:export\s+)?[\w]+\s*=/.test(first)) return parseEnvExample(text)
+  if (/^(?:FROM|ARG)\s+[^:\s]/i.test(first)) return parseDockerfile(text)
   return { stack: 'Docker Compose', nodes: await parseCompose(text) }
 }
 
@@ -261,6 +360,7 @@ export async function readInfrastructureFile(file: File) {
   if (/\.ya?ml$/.test(filename)) {
     return { stack: 'Docker Compose', nodes: await parseCompose(await file.text()), projectName: undefined } as const
   }
+  if (/^(?:dockerfile|containerfile)(?:\..+)?$|\.dockerfile$/.test(filename)) return { ...parseDockerfile(await file.text()), projectName: undefined }
   if (filename === 'package.json') return parsePackageJson(await file.text())
   if (filename === '.env.example' || filename === '.env.sample' || filename === 'env.example') {
     return parseEnvExample(await file.text())
@@ -268,16 +368,19 @@ export async function readInfrastructureFile(file: File) {
   throw new InfrastructureImportError('format')
 }
 
-export function makeInfrastructureMembers(nodes: readonly NodeSpec[], environment: Service['environment']): (Database | Service)[] {
-  return nodes.map((node) => ({
-    ...node, id: crypto.randomUUID(), notes: '', environment, status: 'Paused', subscriptionIds: [],
+export function makeInfrastructureMembers(
+  nodes: readonly NodeSpec[], environment: Service['environment'], portsNote = (ports: string) => `Ports: ${ports}`,
+): (Database | Service)[] {
+  return nodes.map(({ ports, ...node }) => ({
+    ...node, id: crypto.randomUUID(), notes: ports ? portsNote(ports.join(', ')) : '', environment, status: 'Paused', subscriptionIds: [],
   }))
 }
 
 export function makeInfrastructureResources(
   nodes: readonly NodeSpec[], projectName: string, stack: string, environment: Service['environment'],
+  portsNote?: (ports: string) => string,
 ): Resource[] {
-  const members = makeInfrastructureMembers(nodes, environment)
+  const members = makeInfrastructureMembers(nodes, environment, portsNote)
   const project: Project = {
     kind: 'project', id: crypto.randomUUID(), name: projectName, notes: '', repository: '',
     stack, status: 'Paused', nextSteps: '', subscriptionIds: [],

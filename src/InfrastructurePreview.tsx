@@ -8,7 +8,7 @@ import { CloseButton, KindIcon, Modal } from './ui'
 const errorMessages: Record<InfrastructureErrorCode, Message> = {
   'file-size': 'Choose an infrastructure file under 1 MiB.',
   syntax: 'The infrastructure file could not be parsed.',
-  format: 'Choose a Terraform v4 state (.tfstate), Docker Compose YAML, package.json or .env.example file.',
+  format: 'Choose a Terraform v4 state (.tfstate), Docker Compose YAML, Dockerfile, package.json or .env.example file.',
   empty: 'No supported resources were found.',
   'node-limit': 'Import at most 100 resources at a time.',
 }
@@ -31,7 +31,7 @@ export function InfrastructurePaste({ close, preview }: {
       <h2 id="paste-heading">{t('Paste configuration')}</h2>
       <CloseButton onClick={cancel} />
     </header>
-    <p>{t('Paste .env, package.json or Docker Compose text. Only variable names are used from .env files.')}</p>
+    <p>{t('Paste .env, package.json, Dockerfile or Docker Compose text. Only variable names are used from .env files.')}</p>
     <form onSubmit={async (event) => {
       event.preventDefault()
       if (reading) return
@@ -67,6 +67,7 @@ export function InfrastructurePreview({ preview, busy, close, add, projects, ini
   const [projectName, setProjectName] = useState(preview.projectName ?? (preview.stack === 'Terraform' ? t('Terraform project') : preview.stack === 'Docker Compose' ? t('Compose project') : t('Imported project')))
   const [destination, setDestination] = useState(initialProjectId ?? '')
   const [environment, setEnvironment] = useState<Service['environment']>('Local')
+  const portsNote = (ports: string) => t('Ports: {ports}', { ports })
   const cleanName = projectName.trim()
   const destinationExists = projects?.some((project) => project.id === destination)
   return <Modal close={close} labelledBy="infrastructure-preview-heading">
@@ -81,9 +82,9 @@ export function InfrastructurePreview({ preview, busy, close, add, projects, ini
       event.preventDefault()
       if (busy) return
       if (destination) {
-        if (destinationExists) add(makeInfrastructureMembers(preview.nodes, environment), destination)
+        if (destinationExists) add(makeInfrastructureMembers(preview.nodes, environment, portsNote), destination)
       } else if (cleanName && cleanName.length <= resourceNameLimit) {
-        add(makeInfrastructureResources(preview.nodes, cleanName, preview.stack, environment))
+        add(makeInfrastructureResources(preview.nodes, cleanName, preview.stack, environment, portsNote))
       }
     }}>
       <div className="field-grid">
@@ -97,7 +98,7 @@ export function InfrastructurePreview({ preview, busy, close, add, projects, ini
         </select></label>
       </div>
       <ul className="infrastructure-preview-list" aria-label={t('Resources to import')} tabIndex={0}>
-        {preview.nodes.map((node, index) => <li key={index}><KindIcon kind={node.kind} /> <span>{node.name}</span> <small>{t(kindLabels[node.kind].name)}</small></li>)}
+        {preview.nodes.map((node, index) => <li key={index}><KindIcon kind={node.kind} /> <span>{node.name}</span> <small>{t(kindLabels[node.kind].name)}{node.ports && ` · ${portsNote(node.ports.join(', '))}`}</small></li>)}
       </ul>
       <div className="confirm-actions">
         <button type="button" className="button" autoFocus disabled={busy} onClick={close}>{t('Cancel')}</button>
