@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowDownToLine, ArrowUpRight, ArrowUpToLine, CalendarDays, Check, ClipboardPaste, ChevronDown, ChevronRight, Database, FlaskConical, FolderKanban, HardDrive, Keyboard, Languages, Link2, Network, Plus, RotateCcw, Search, SunMoon } from 'lucide-react'
-import { appendWorkspaceResources, deleteResource, duplicateProject, initializeWorkspace, readWorkspace, replaceWorkspace, reorderQueueProject, restoreBackup, saveResource, setWorkspaceCurrency } from './storage'
+import { appendWorkspaceResources, deleteResource, duplicateProject, initializeWorkspace, observeResourceChanges, readWorkspace, replaceWorkspace, restoreResourceSnapshot, reorderQueueProject, restoreBackup, saveResource, setWorkspaceCurrency } from './storage'
 import { defaultCurrency, kindLabels, localDate, makeResource, resourceKinds, type Currency, type Project, type Resource, type ResourceKind } from './model'
 import { makeDemo } from './demo'
 import { makePreset, presets } from './presets'
@@ -11,7 +11,7 @@ import { checkReminders } from './reminders'
 import type { Language, Message } from './i18n'
 import { PreferencesProvider, themes, usePreferences } from './preferences'
 import { Topology, type GraphMode } from './Topology'
-import { createHistory } from './history'
+import { advanceCanvasJournal, canvasHistoryShortcut, emptyCanvasJournal, nextCanvasChange, recordCanvasChange, type CanvasChange, type HistoryDirection } from './canvasHistory'
 import type { PositionMap } from './layout'
 import { DatabaseMap, Renewals, TopologyStats, WorkspaceOverview } from './Screens'
 import { ExecutionQueue } from './ExecutionQueue'
@@ -107,7 +107,46 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
   const { t, theme, setTheme, language, setLanguage, currency, money } = usePreferences()
   const [view, setView] = useState(getView)
   const [graphMode, setGraphMode] = useState(getGraphMode)
-  const [layoutHistory, setLayoutHistory] = useState(() => createHistory<PositionMap>(new Map()))
+  const [positions, setPositions] = useState<PositionMap>(() => new Map())
+  const positionsRef = useRef(positions)
+  const dragStartRef = useRef<PositionMap | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [canvasJournal, setCanvasJournal] = useState(emptyCanvasJournal)
+  const journalRef = useRef(canvasJournal)
+  const restoringRef = useRef(false)
+  const rememberChange = useCallback((change: CanvasChange) => {
+    journalRef.current = recordCanvasChange(journalRef.current, change)
+    setCanvasJournal(journalRef.current)
+  }, [])
+  useEffect(() => observeResourceChanges(rememberChange), [rememberChange])
+
+  function clearCanvasHistory(resetPositions = false) {
+    journalRef.current = emptyCanvasJournal()
+    setCanvasJournal(journalRef.current)
+    if (resetPositions) updatePositions(() => new Map())
+  }
+
+  function updatePositions(update: (previous: PositionMap) => PositionMap, remember = false) {
+    const before = positionsRef.current
+    const after = update(before)
+    positionsRef.current = after
+    setPositions(after)
+    if (remember && dragStartRef.current === null) rememberChange({ kind: 'layout', before, after })
+  }
+
+  const beginDrag = useCallback(() => {
+    if (dragStartRef.current !== null) return
+    dragStartRef.current = positionsRef.current
+    setDragging(true)
+  }, [])
+
+  const finishDrag = useCallback(() => {
+    const before = dragStartRef.current
+    if (before === null) return
+    dragStartRef.current = null
+    setDragging(false)
+    rememberChange({ kind: 'layout', before, after: positionsRef.current })
+  }, [rememberChange])
   const [now, setNow] = useState(Date.now)
   const [initializationError, setInitializationError] = useState(false)
   const [permission, setPermission] = useState(notificationPermission)
@@ -146,6 +185,50 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
   const canSearch = ready && !busy && !selection && !quickLog && !showTemplates && !backupPreview && !confirmation && !showShortcuts && !pasting && !infrastructurePreview && !passphraseDialogOpen
   const today = localDate(new Date(now))
   const active = views[view]
+
+  const restoreCanvasChange = useCallback(async (direction: HistoryDirection) => {
+    if (!canSearch || commandPaletteOpen || restoringRef.current || dragStartRef.current !== null) return
+    const change = nextCanvasChange(journalRef.current, direction)
+    if (!change) return
+    restoringRef.current = true
+    setBusy(true)
+    try {
+      if (change.kind === 'resources') {
+        const expected = direction === 'undo' ? change.after : change.before
+        const target = direction === 'undo' ? change.before : change.after
+        if (!await restoreResourceSnapshot(expected, target)) {
+          journalRef.current = emptyCanvasJournal()
+          setCanvasJournal(journalRef.current)
+          setToast({ message: 'The workspace changed. Undo history was cleared.', error: true })
+          return
+        }
+        setViewFocus(null)
+      } else {
+        positionsRef.current = direction === 'undo' ? change.before : change.after
+        setPositions(positionsRef.current)
+      }
+      journalRef.current = advanceCanvasJournal(journalRef.current, direction)
+      setCanvasJournal(journalRef.current)
+    } catch {
+      setToast({ message: 'The browser could not update this workspace.', error: true })
+    } finally {
+      restoringRef.current = false
+      setBusy(false)
+    }
+  }, [canSearch, commandPaletteOpen])
+
+  useEffect(() => {
+    if (view !== 'topology' || !canSearch || commandPaletteOpen) return
+    const handleHistoryShortcut = (event: KeyboardEvent) => {
+      const direction = canvasHistoryShortcut(event)
+      if (!direction || document.querySelector('dialog[open]')) return
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]')) return
+      event.preventDefault()
+      void restoreCanvasChange(direction)
+    }
+    window.addEventListener('keydown', handleHistoryShortcut)
+    return () => window.removeEventListener('keydown', handleHistoryShortcut)
+  }, [view, canSearch, commandPaletteOpen, restoreCanvasChange])
 
   useEffect(() => {
     const syncView = () => { setView(getView()); window.scrollTo(0, 0) }
@@ -273,7 +356,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
         confirmIfNotEmpty?.()
         return false
       }
-      setLayoutHistory(createHistory(new Map()))
+      clearCanvasHistory(true)
       setSelection(null)
       setViewFocus(null)
       setConfirmation((current) => { current?.after?.(); return null })
@@ -303,6 +386,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
     setBusy(true)
     try {
       await setWorkspaceCurrency(nextCurrency)
+      clearCanvasHistory()
     } catch {
       setToast({ message: 'The browser could not update this workspace.', error: true })
     } finally {
@@ -334,7 +418,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
         setToast({ message: 'The workspace changed. Open the backup again to review the latest changes.', error: true })
         return
       }
-      if (!merge) setLayoutHistory(createHistory(new Map()))
+      clearCanvasHistory(!merge)
       setSelection(null)
       setViewFocus(null)
       setToast({ message: 'Workspace imported' })
@@ -655,7 +739,9 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
             <Topology {...screenProps} mode={canvasFocus ? 'graph' : graphMode} setMode={changeMode} create={create}
               duplicateProject={handleDuplicateProject} duplicateDisabled={busy}
               focus={canvasFocus} selectedId={selection?.existing ? selection.resource.id : canvasFocus?.id}
-              layoutHistory={layoutHistory} setLayoutHistory={setLayoutHistory}
+              positions={positions} updatePositions={updatePositions} dragging={dragging} beginDrag={beginDrag} finishDrag={finishDrag}
+              canUndo={canSearch && !dragging && canvasJournal.past.length > 0} canRedo={canSearch && !dragging && canvasJournal.future.length > 0}
+              undo={() => void restoreCanvasChange('undo')} redo={() => void restoreCanvasChange('redo')}
               loadStarterTemplate={() => setShowTemplates(true)} />
             <TopologyStats resources={resources} today={today} />
             <WorkspaceOverview {...screenProps} />
