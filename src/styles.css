@@ -261,6 +261,7 @@ h1, h2, h3, p { margin: 0; }
 }
 .graph-empty .empty-state { position: relative; }
 .react-flow__background { opacity: .8; }
+.react-flow__node.dependency-dimmed { opacity: .2; }
 .graph-node { width: 195px; min-height: 80px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 9px; color: var(--text); border: 1px solid var(--strong-border); border-left: 2px solid var(--tone); border-radius: 7px; background: var(--surface); box-shadow: 0 4px 11px var(--shadow); cursor: pointer; }
 .graph-node:hover, .react-flow__node.selected .graph-node { border-color: var(--tone); background: var(--hover); }
 .node-next-step { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); font-size: 11px; }

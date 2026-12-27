@@ -10,6 +10,7 @@ import { demoText } from './demo'
 import { downloadBlob } from './files'
 import { canExportPng, defaultExportPadding, makeTopologyMermaid, makeTopologyPng, makeTopologySvg, maxExportPadding, placeEdgeBadge, topologyConnectionPath, type DiagramRect, type MermaidDirection, type PngScale } from './topologyExport'
 import { SNAP_GRID_SIZE, autoLayout, mergePositions, positionsEqual, snapPosition, withPositions, type LayoutDirection, type Position as LayoutPosition, type PositionMap } from './layout'
+import { dependencyFocus } from './dependencyFocus'
 import { HISTORY_LIMIT, canRedo, canUndo, commitHistory, pushHistory, redoHistory, replaceHistoryPresent, undoHistory, type HistoryState } from './history'
 
 export type GraphMode = 'graph' | 'list'
@@ -232,6 +233,8 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
   const [showMinimap, setShowMinimap] = useState(false)
   const [measurements, setMeasurements] = useState(() => new Map<ResourceNode['data'], ResourceNode['measured']>())
   const [snapToGridEnabled, setSnapToGridEnabled] = useState(false)
+  const [dependencyMode, setDependencyMode] = useState(false)
+  const [dependencyAnchor, setDependencyAnchor] = useState<string | null>(null)
   const dragStartPositions = useRef<PositionMap | null>(null)
   const [exportPadding, setExportPadding] = useState(defaultExportPadding)
   const [transparent, setTransparent] = useState(false)
@@ -239,7 +242,22 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
   const [mermaidDirection, setMermaidDirection] = useState<MermaidDirection>('LR')
   const [exportNotice, setExportNotice] = useState<Message | null>(null)
   const exportMenu = useRef<HTMLDetailsElement>(null)
-  const { nodes, edges } = useMemo(() => buildTopology(resources, today, t), [resources, today, t])
+  const { nodes, edges: graphEdges } = useMemo(() => buildTopology(resources, today, t), [resources, today, t])
+  useEffect(() => {
+    if (selectedId) setDependencyAnchor(selectedId)
+  }, [selectedId])
+  const anchor = dependencyAnchor ?? selectedId
+  const activeFocus = useMemo(() => mode === 'graph' && dependencyMode && anchor
+    ? dependencyFocus(nodes.map((node) => node.id), graphEdges, anchor)
+    : null, [mode, dependencyMode, anchor, nodes, graphEdges])
+  const edges = useMemo(() => !activeFocus ? graphEdges : graphEdges.map((edge) => activeFocus.edges.has(edge.id)
+    ? edge : { ...edge, className: 'dependency-dimmed', style: { ...edge.style, opacity: .2 } }), [activeFocus, graphEdges])
+  useEffect(() => {
+    if (mode !== 'graph' || (dependencyAnchor && !nodes.some((node) => node.id === dependencyAnchor))) {
+      setDependencyMode(false)
+      setDependencyAnchor(null)
+    }
+  }, [mode, nodes, dependencyAnchor])
   const positions = layoutHistory.present
   useEffect(() => {
     function closeOutside(event: PointerEvent) {
@@ -253,10 +271,22 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
     return withPositions(nodes, positions).map((node) => ({
       ...node,
       measured: measurements.get(node.data),
-      selected: node.id === selectedId,
+      selected: node.id === (activeFocus ? anchor : selectedId),
+      className: activeFocus && !activeFocus.nodes.has(node.id) ? 'dependency-dimmed' : undefined,
+      ariaLabel: dependencyMode ? t('Focus dependencies for {name}', { name: node.data.resource.name }) : node.ariaLabel,
       data: node.data.resource.kind === 'project' ? { ...node.data, duplicate } : node.data,
     }))
-  }, [nodes, positions, measurements, selectedId, duplicateProject, duplicateDisabled])
+  }, [nodes, positions, measurements, selectedId, duplicateProject, duplicateDisabled, activeFocus, anchor, dependencyMode, t])
+
+  function selectNode(resource: Resource) {
+    setDependencyAnchor(resource.id)
+    if (!dependencyMode) inspect(resource)
+  }
+
+  function clearDependencyFocus() {
+    setDependencyMode(false)
+    setDependencyAnchor(null)
+  }
 
   const positionedEdges = useMemo<DiagramEdge[]>(() => {
     const cards = new Map<string, DiagramRect>(selectedNodes.map(({ id, position, measured }) => [id, {
@@ -303,6 +333,10 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
   useEffect(() => {
     if (mode !== 'graph') return
     function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape' && dependencyMode && !document.querySelector('dialog[open]')) {
+        clearDependencyFocus()
+        return
+      }
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
       const key = event.key.toLowerCase()
       const undo = key === 'z' && !event.shiftKey
@@ -315,7 +349,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [mode])
+  }, [mode, dependencyMode])
   async function copyMermaid() {
     setExportError(null)
     setExportNotice(null)
@@ -369,6 +403,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
               <button type="button" title={t('Auto-layout (top-to-bottom)')} aria-label={t('Auto-layout (top-to-bottom)')} onClick={() => applyAutoLayout('TB')}><ArrowDown size={14} />TB</button>
               <button type="button" title={t('Auto-layout (left-to-right)')} aria-label={t('Auto-layout (left-to-right)')} onClick={() => applyAutoLayout('LR')}><ArrowRight size={14} />LR</button>
             </div>
+            <button type="button" className="button" aria-pressed={dependencyMode} onClick={() => setDependencyMode((enabled) => !enabled)}><Crosshair size={14} />{t('Focus dependencies')}</button>
             <button type="button" className="button" aria-pressed={snapToGridEnabled} title={t('Snap to Grid')} onClick={() => setSnapToGridEnabled((enabled) => !enabled)}><Magnet size={14} />{t('Snap to Grid')}</button>
             <button type="button" className="button" disabled={!canUndo(layoutHistory)} title={t('Undo')} aria-label={t('Undo layout')} onClick={() => setLayoutHistory((history) => undoHistory(history))}><Undo2 size={14} /></button>
             <button type="button" className="button" disabled={!canRedo(layoutHistory)} title={t('Redo')} aria-label={t('Redo layout')} onClick={() => setLayoutHistory((history) => redoHistory(history))}><Redo2 size={14} /></button>
@@ -430,20 +465,21 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
                 dragStartPositions.current = null
                 if (start) setLayoutHistory((history) => commitHistory(history, start, HISTORY_LIMIT, positionsEqual))
               }}
-              onNodeClick={(_, node) => inspect(node.data.resource)}
+              onNodeClick={(_, node) => selectNode(node.data.resource)}
+              onPaneClick={clearDependencyFocus}
               onKeyDown={(event) => {
                 if (event.key !== 'Enter' && event.key !== ' ') return
                 const element = event.target as HTMLElement
                 const selected = nodes.find((node) => node.id === element.closest<HTMLElement>('.react-flow__node')?.dataset.id)
-                if (selected) { event.preventDefault(); inspect(selected.data.resource) }
+                if (selected) { event.preventDefault(); selectNode(selected.data.resource) }
               }}
               minZoom={0.1} maxZoom={2}
               nodesDraggable nodesConnectable={false} edgesFocusable={false}
               snapToGrid={snapToGridEnabled} snapGrid={[SNAP_GRID_SIZE, SNAP_GRID_SIZE]}
               panOnDrag zoomOnDoubleClick={false} colorMode={theme === 'light' ? 'light' : 'dark'}
               ariaLabelConfig={{
-                'node.a11yDescription.default': t('Press Enter or Space to inspect a resource.'),
-                'node.a11yDescription.keyboardDisabled': t('Press Enter or Space to inspect a resource.'),
+                'node.a11yDescription.default': t(dependencyMode ? 'Press Enter or Space to focus dependencies.' : 'Press Enter or Space to inspect a resource.'),
+                'node.a11yDescription.keyboardDisabled': t(dependencyMode ? 'Press Enter or Space to focus dependencies.' : 'Press Enter or Space to inspect a resource.'),
                 'edge.a11yDescription.default': t('Press Enter or Space to select a connection. Press Escape to clear the selection.'),
               }} proOptions={{ hideAttribution: true }}>
               <Background variant={BackgroundVariant.Dots} color="var(--grid-dot)" gap={19} size={1} />
@@ -451,7 +487,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
               {showMinimap && <GraphMinimap />}
             </ReactFlow>
           </ReactFlowProvider>
-          <div className="canvas-hint mono"><Crosshair size={12} /> {t('Drag to pan · Scroll to zoom')}</div>
+          <div className="canvas-hint mono" role="status"><Crosshair size={12} /> {t(dependencyMode ? activeFocus ? 'Dependencies focused · Esc to clear' : 'Select a resource to focus dependencies' : 'Drag to pan · Scroll to zoom')}</div>
         </div>
       )}
       {nodes.length > 0 && mode === 'list' && (
