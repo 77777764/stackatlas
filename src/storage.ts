@@ -3,6 +3,7 @@ import { currencySchema, defaultCurrency, exportSchema, isRenewal, pruneEdgeLabe
 import type { Backup } from './backupDiff'
 import { copyProjectStack } from './projectCopy'
 import { moveQueueOrder } from './queueOrder'
+import { equalResourceSnapshots, type ResourceChange, type ResourceSnapshot } from './canvasHistory'
 
 interface Workspace {
   id: 'workspace'
@@ -31,6 +32,39 @@ export const db = new CanvasDatabase()
 export async function readWorkspace() {
   const workspace = await db.workspace.get('workspace')
   return workspace && { ...workspace, currency: workspace.currency ?? defaultCurrency }
+}
+
+// In-memory observers capture successful local resource writes, not another tab's writes.
+const resourceObservers = new Set<(change: ResourceChange) => void>()
+
+export function observeResourceChanges(observer: (change: ResourceChange) => void) {
+  resourceObservers.add(observer)
+  return () => { resourceObservers.delete(observer) }
+}
+
+async function trackResourceChange<T>(mutate: () => Promise<T>): Promise<T> {
+  const { before, after, result } = await db.transaction('rw', db.workspace, async () => {
+    const current = await readWorkspace()
+    const before = current && { currency: current.currency, resources: structuredClone(current.resources) }
+    const result = await mutate()
+    const after = await readWorkspace()
+    return { before, after, result }
+  })
+  if (before && after && !equalResourceSnapshots(before, after)) {
+    for (const observer of resourceObservers) observer({ kind: 'resources', before, after })
+  }
+  return result
+}
+
+export function restoreResourceSnapshot(expected: ResourceSnapshot, replacement: ResourceSnapshot): Promise<boolean> {
+  return db.transaction('rw', db.workspace, async () => {
+    const current = await readWorkspace()
+    if (!current || !equalResourceSnapshots(current, expected) || current.currency !== replacement.currency) return false
+    // Only resources are restored. Never clear reminder receipts or overwrite queue
+    // order, currency or other metadata as part of a canvas undo.
+    await db.workspace.update('workspace', { resources: validatedResources(replacement.resources) })
+    return true
+  })
 }
 
 function validatedResources(resources: Resource[]) {
@@ -86,7 +120,7 @@ export async function setWorkspaceCurrency(currency: Currency) {
 }
 
 export function appendWorkspaceResources(additions: Resource[], projectId?: string) {
-  return db.transaction('rw', db.workspace, async () => {
+  return trackResourceChange(() => db.transaction('rw', db.workspace, async () => {
     const current = await readWorkspace()
     const resources = current?.resources ?? []
     if (projectId) {
@@ -101,7 +135,7 @@ export function appendWorkspaceResources(additions: Resource[], projectId?: stri
       }
     }
     await db.workspace.put({ ...current, id: 'workspace', resources: validatedResources([...resources, ...additions]) })
-  })
+  }))
 }
 
 export function initializeWorkspace() {
@@ -114,7 +148,7 @@ export function initializeWorkspace() {
 const staleResource = 'This resource changed in another tab. Close the editor and open the resource again.'
 
 export function saveResource(resource: Resource, original: Resource | null, editCurrency: Currency) {
-  return db.transaction('rw', db.workspace, async () => {
+  return trackResourceChange(() => db.transaction('rw', db.workspace, async () => {
     const workspace = await readWorkspace()
     if (isRenewal(resource) && editCurrency !== (workspace?.currency ?? defaultCurrency)) {
       throw new Error('The workspace currency changed. Close the editor and open the resource again.')
@@ -130,11 +164,11 @@ export function saveResource(resource: Resource, original: Resource | null, edit
       resources.push(saved)
     }
     await db.workspace.put({ ...workspace, id: 'workspace', resources: validatedResources(resources) })
-  })
+  }))
 }
 
 export function duplicateProject(projectId: string, copySuffix: string): Promise<Project> {
-  return db.transaction('rw', db.workspace, async () => {
+  return trackResourceChange(() => db.transaction('rw', db.workspace, async () => {
     const workspace = await readWorkspace()
     const resources = workspace?.resources ?? []
     const source = resources.find((resource) => resource.id === projectId)
@@ -142,7 +176,7 @@ export function duplicateProject(projectId: string, copySuffix: string): Promise
     const copy = copyProjectStack(source, resources, copySuffix)
     await db.workspace.put({ ...workspace, id: 'workspace', resources: validatedResources([...resources, ...copy.resources]) })
     return copy.project
-  })
+  }))
 }
 
 type Dependency = Domain | Database | Service
@@ -155,7 +189,7 @@ export type ProjectChange = {
 }
 
 export function updateProject(original: Project, { activity, dependency, ...fields }: ProjectChange) {
-  return db.transaction('rw', db.workspace, async () => {
+  return trackResourceChange(() => db.transaction('rw', db.workspace, async () => {
     const workspace = await readWorkspace()
     const resources = workspace?.resources ?? []
     const index = resources.findIndex(({ id }) => id === original.id)
@@ -187,11 +221,11 @@ export function updateProject(original: Project, { activity, dependency, ...fiel
     const validated = validatedResources(resources)
     await db.workspace.put({ ...workspace, id: 'workspace', resources: validated })
     return validated[index] as Project
-  })
+  }))
 }
 
 export function deleteResource(id: string) {
-  return db.transaction('rw', db.workspace, async () => {
+  return trackResourceChange(() => db.transaction('rw', db.workspace, async () => {
     const workspace = await readWorkspace()
     if (!workspace) return
 
@@ -210,7 +244,7 @@ export function deleteResource(id: string) {
       }
     })
     await db.workspace.put({ ...workspace, resources: resources.map(pruneEdgeLabels).map(stripEmptyEndpoint) })
-  })
+  }))
 }
 
 export function claimReminder(key: string, today: string) {

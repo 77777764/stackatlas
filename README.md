@@ -69,7 +69,7 @@ Use **Duplicate** on a project card or its Topology Canvas node to reuse its con
 
 ### Quick Search Command Palette
 
-Press `Cmd+K` on macOS or `Ctrl+K` on Windows and Linux, or select **Search**. Fuzzy search projects, domains, databases, services, subscriptions, and queued tasks by name, type, or domain. Quick actions create a project, export a JSON backup, toggle the theme, or filter renewals expiring within 14 days. Use the arrow keys and `Enter` to run an action or focus a project in the Execution Queue or center a node and open its inspector in the Topology Canvas.
+Press `Cmd+K` on macOS or `Ctrl+K` on Windows and Linux, or select **Search**. Fuzzy search projects, domains, databases, services, subscriptions, and queued tasks by name, type, or domain. Quick actions create a project, export a JSON backup, toggle the theme, or filter renewals expiring within 14 days. Use the arrow keys and `Enter` to run an action or focus a project in the Execution Queue or center a node and open its inspector in the Topology Canvas. In Topology Canvas, use Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, or the Undo and Redo buttons to reverse up to 50 local resource changes (including connections and edits) and layout moves in chronological order. Ctrl+Y also redoes. Text editors and open dialogs keep their normal keyboard behavior. History is stored only in memory for the current tab; replacing or importing a backup clears it, and a conflicting resource update from another tab cancels the undo instead of overwriting that update.
 
 ### Import infrastructure locally
 
