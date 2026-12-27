@@ -86,7 +86,7 @@ Your workspace starts empty. Use **Add project** to add your own data, **Load St
 <details>
 <summary>Topology, renewals, and preferences</summary>
 
-The **Topology Canvas** shows the connections between projects and their dependencies. The **Database Map** shows which projects depend on each instance. **Domains & Subscriptions** tracks recurring costs, renewal dates, browser reminders, and calendar exports. **Export all renewals (.ics)** creates one calendar file offline for all domain and subscription dates from today onward, even when the 14-day filter is on.
+The **Topology Canvas** shows the connections between projects and their dependencies. Choose **Focus dependencies** and select a node (or select a node before toggling focus) to highlight its upstream and downstream dependencies without changing the layout. Click an empty area or press **Esc** to clear focus. The **Database Map** shows which projects depend on each instance. **Domains & Subscriptions** tracks recurring costs, renewal dates, browser reminders, and calendar exports. **Export all renewals (.ics)** creates one calendar file offline for all domain and subscription dates from today onward, even when the 14-day filter is on.
 
 In the graph view, toggle **Minimap** next to **Fit view** to see all resources and the current viewport. Click a point on the map to center it or drag to pan without changing the zoom level.
 
