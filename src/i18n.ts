@@ -270,6 +270,8 @@ const portuguese = {
   'Annual cost ({currency})': 'Custo anual ({currency})',
   'Auto-renew': 'Renovação automática',
   'Linked project': 'Projeto vinculado',
+  'Connection labels': 'Rótulos de conexão',
+  'Label for {name}': 'Rótulo para {name}',
   'Unlinked': 'Sem vínculo',
   'Stack': 'Tecnologias',
   'Repository URL': 'URL do repositório',

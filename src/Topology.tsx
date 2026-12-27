@@ -1,14 +1,14 @@
-import { memo, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { Background, BackgroundVariant, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type Edge, type Node, type NodeChange, type NodeProps } from '@xyflow/react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { Background, BackgroundVariant, BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type Edge, type EdgeProps, type EdgeTypes, type Node, type NodeChange, type NodeProps } from '@xyflow/react'
 import { ArrowDown, ArrowRight, ArrowUpRight, ChevronDown, Copy, Crosshair, Download, GitFork, Layers3, List, Magnet, Map as MapIcon, Maximize, Minus, Network, Plus, Redo2, Undo2 } from 'lucide-react'
-import { getStatus, kindLabels, resourceKinds, type Project, type Resource, type ResourceKind, type Status } from './model'
+import { edgeLabel, getStatus, kindLabels, resourceKinds, type Project, type Resource, type ResourceKind, type Status } from './model'
 import { Badge, EmptyState, KindIcon, kindIcons } from './ui'
 import { EndpointHealth } from './EndpointHealth'
 import { displayChoice, type Message, type Translator } from './i18n'
 import { usePreferences } from './preferences'
 import { demoText } from './demo'
 import { downloadBlob } from './files'
-import { canExportPng, defaultExportPadding, makeTopologyMermaid, makeTopologyPng, makeTopologySvg, maxExportPadding, type MermaidDirection, type PngScale } from './topologyExport'
+import { canExportPng, defaultExportPadding, makeTopologyMermaid, makeTopologyPng, makeTopologySvg, maxExportPadding, placeEdgeBadge, topologyConnectionPath, type DiagramRect, type MermaidDirection, type PngScale } from './topologyExport'
 import { SNAP_GRID_SIZE, autoLayout, mergePositions, positionsEqual, snapPosition, withPositions, type LayoutDirection, type Position as LayoutPosition, type PositionMap } from './layout'
 import { HISTORY_LIMIT, canRedo, canUndo, commitHistory, pushHistory, redoHistory, replaceHistoryPresent, undoHistory, type HistoryState } from './history'
 
@@ -75,8 +75,32 @@ const GraphNode = memo(function GraphNode({ data }: NodeProps<ResourceNode>) {
 
 const nodeTypes = { resource: GraphNode }
 
+function ConnectionLabelEdge({ id, label, data, sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, markerStart, markerEnd, style, interactionWidth }: EdgeProps) {
+  const [path, labelX, labelY] = getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition })
+  const badge = data?.badge as DiagramRect | undefined
+  const centerX = badge ? badge.x + badge.width / 2 : labelX
+  const centerY = badge ? badge.y + badge.height / 2 : labelY
+  return <>
+    <BaseEdge id={id} path={path} markerStart={markerStart} markerEnd={markerEnd} style={style} interactionWidth={interactionWidth} />
+    {badge && <>
+      {(Math.abs(labelX - centerX) > 1 || Math.abs(labelY - centerY) > 1) &&
+        <line className="edge-badge-leader" x1={labelX} y1={labelY} x2={centerX} y2={centerY} stroke={style?.stroke} strokeWidth={1} strokeDasharray="2 2" opacity={style?.opacity} pointerEvents="none" />}
+      <EdgeLabelRenderer>
+        <svg className="edge-badge" width={badge.width} height={badge.height} style={{ position: 'absolute', left: badge.x, top: badge.y, pointerEvents: 'none', opacity: style?.opacity }}>
+          <rect width={badge.width} height={badge.height} rx={4} fill="var(--surface)" />
+          <text x={badge.width / 2} y={badge.height / 2} fontSize={11} fontFamily="monospace" textLength={badge.width - 10} lengthAdjust="spacingAndGlyphs" dominantBaseline="central" textAnchor="middle" fill="var(--text)">{label}</text>
+        </svg>
+      </EdgeLabelRenderer>
+    </>}
+  </>
+}
+
+const edgeTypes: EdgeTypes = { connectionLabel: ConnectionLabelEdge }
+
+type DiagramEdge = Edge & { label?: string }
+
 function buildTopology(resources: Resource[], today: string, t: Translator) {
-  const edges: Edge[] = []
+  const edges: DiagramEdge[] = []
   const incoming = new Set<string>()
   const outgoing = new Set<string>()
 
@@ -85,6 +109,7 @@ function buildTopology(resources: Resource[], today: string, t: Translator) {
     incoming.add(target)
     outgoing.add(resource.id)
     edges.push({
+      label: edgeLabel(resource, target),
       id: `${resource.id}:${target}`, source: resource.id, target, type: 'smoothstep',
       style: { stroke: color, strokeWidth: 1.5 },
       markerEnd: { type: MarkerType.ArrowClosed, color, width: 12, height: 12 },
@@ -135,19 +160,31 @@ function GraphMinimap() {
   )
 }
 
-function GraphControls({ focus, showMinimap, toggleMinimap }: {
+function GraphControls({ focus, showMinimap, toggleMinimap, badges }: {
   focus: { id: string } | null
   showMinimap: boolean
   toggleMinimap: () => void
+  badges: DiagramRect[]
 }) {
   const { t } = usePreferences()
-  const { zoomIn, zoomOut, fitView, setCenter, getInternalNode, viewportInitialized } = useReactFlow<ResourceNode>()
+  const { zoomIn, zoomOut, fitView, fitBounds, getNodes, getNodesBounds, setCenter, getInternalNode, viewportInitialized } = useReactFlow<ResourceNode>()
   const measured = useStore((state) => {
     if (!state.width || !state.height || !state.nodeLookup.size) return false
     if (focus) return Boolean(state.nodeLookup.get(focus.id)?.measured.width)
     return Array.from(state.nodeLookup.values()).every((node) => Boolean(node.measured.width))
   })
   const fitted = useRef(false)
+  const fitGraph = useCallback((initial: boolean) => {
+    const padding = initial ? 0.115 : 0.12
+    const duration = initial ? 0 : 200
+    if (!badges.length) return fitView({ padding, duration, maxZoom: initial ? 1.06 : undefined })
+    const bounds = getNodesBounds(getNodes())
+    const left = Math.min(bounds.x, ...badges.map((badge) => badge.x))
+    const top = Math.min(bounds.y, ...badges.map((badge) => badge.y))
+    const right = Math.max(bounds.x + bounds.width, ...badges.map((badge) => badge.x + badge.width))
+    const bottom = Math.max(bounds.y + bounds.height, ...badges.map((badge) => badge.y + badge.height))
+    return fitBounds({ x: left, y: top, width: right - left, height: bottom - top }, { padding, duration })
+  }, [badges, fitBounds, fitView, getNodes, getNodesBounds])
 
   useEffect(() => {
     if (!measured || !viewportInitialized) return
@@ -160,15 +197,15 @@ function GraphControls({ focus, showMinimap, toggleMinimap }: {
       void setCenter(x + node.measured.width / 2, y + node.measured.height / 2, { zoom: 1.15, duration })
     } else if (!fitted.current) {
       fitted.current = true
-      void fitView({ padding: 0.115, maxZoom: 1.06 })
+      void fitGraph(true)
     }
-  }, [fitView, focus, getInternalNode, measured, setCenter, viewportInitialized])
+  }, [fitGraph, focus, getInternalNode, measured, setCenter, viewportInitialized])
 
   return (
     <div className="graph-controls" aria-label={t('Graph controls')}>
       <button type="button" title={t('Zoom in')} aria-label={t('Zoom in')} onClick={() => void zoomIn({ duration: 160 })}><Plus size={17} /></button>
       <button type="button" title={t('Zoom out')} aria-label={t('Zoom out')} onClick={() => void zoomOut({ duration: 160 })}><Minus size={17} /></button>
-      <button type="button" title={t('Fit view')} aria-label={t('Fit view')} onClick={() => void fitView({ padding: 0.12, duration: 200 })}><Maximize size={15} /></button>
+      <button type="button" title={t('Fit view')} aria-label={t('Fit view')} onClick={() => void fitGraph(false)}><Maximize size={15} /></button>
       <button type="button" title={t('Minimap')} aria-label={t('Minimap')} aria-pressed={showMinimap} onClick={toggleMinimap}><MapIcon size={15} /></button>
     </div>
   )
@@ -220,6 +257,26 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
       data: node.data.resource.kind === 'project' ? { ...node.data, duplicate } : node.data,
     }))
   }, [nodes, positions, measurements, selectedId, duplicateProject, duplicateDisabled])
+
+  const positionedEdges = useMemo<DiagramEdge[]>(() => {
+    const cards = new Map<string, DiagramRect>(selectedNodes.map(({ id, position, measured }) => [id, {
+      ...position, width: Math.max(195, measured?.width ?? 0), height: Math.max(80, measured?.height ?? 0),
+    }]))
+    const obstacles = [...cards.values()]
+    const preferredY = {
+      top: Math.min(...obstacles.map((card) => card.y)),
+      bottom: Math.max(...obstacles.map((card) => card.y + card.height)),
+    }
+    return edges.map((edge) => {
+      const from = cards.get(edge.source), to = cards.get(edge.target)
+      if (!edge.label || !from || !to) return edge
+      const [, x, y] = topologyConnectionPath(from, to)
+      const badge = placeEdgeBadge(edge.label, x, y, obstacles, preferredY)
+      obstacles.push(badge)
+      return { ...edge, type: 'connectionLabel', data: { badge } }
+    })
+  }, [selectedNodes, edges])
+  const badges = useMemo(() => positionedEdges.flatMap((edge) => edge.data?.badge ? [edge.data.badge as DiagramRect] : []), [positionedEdges])
 
   function applyAutoLayout(direction: LayoutDirection) {
     const next = autoLayout(nodes, edges, { direction })
@@ -365,7 +422,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
       {nodes.length > 0 && mode === 'graph' && (
         <div className="graph-viewport">
           <ReactFlowProvider key={nodes.map((node) => node.id).join(':')}>
-            <ReactFlow<ResourceNode> nodes={selectedNodes} edges={edges} nodeTypes={nodeTypes}
+            <ReactFlow<ResourceNode> nodes={selectedNodes} edges={positionedEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
               onNodesChange={handleNodesChange}
               onNodeDragStart={() => { dragStartPositions.current = positions }}
               onNodeDragStop={() => {
@@ -390,7 +447,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
                 'edge.a11yDescription.default': t('Press Enter or Space to select a connection. Press Escape to clear the selection.'),
               }} proOptions={{ hideAttribution: true }}>
               <Background variant={BackgroundVariant.Dots} color="var(--grid-dot)" gap={19} size={1} />
-              <GraphControls focus={focus} showMinimap={showMinimap} toggleMinimap={() => setShowMinimap((shown) => !shown)} />
+              <GraphControls focus={focus} badges={badges} showMinimap={showMinimap} toggleMinimap={() => setShowMinimap((shown) => !shown)} />
               {showMinimap && <GraphMinimap />}
             </ReactFlow>
           </ReactFlowProvider>

@@ -10,7 +10,7 @@ export type ExportNode = {
   subtitle: string
   status: string
 }
-type ExportEdge = { source: string; target: string }
+type ExportEdge = { source: string; target: string; label?: string }
 type Palette = {
   canvas: string
   surface: string
@@ -60,11 +60,12 @@ export function makeTopologyMermaid(nodes: MermaidNode[], edges: ExportEdge[], d
     lines.push('  end')
   }
   const seen = new Set<string>()
-  for (const { source, target } of edges) {
+  for (const { source, target, label } of edges) {
     const from = mermaidId.get(source), to = mermaidId.get(target)
     if (!from || !to || seen.has(`${from}->${to}`)) continue
     seen.add(`${from}->${to}`)
-    lines.push(`  ${from} --> ${to}`)
+    const text = mermaidLabel(label ?? '').replace(/\|/g, '#124;')
+    lines.push(`  ${from} -->${text ? `|"${text}"|` : ''} ${to}`)
   }
   lines.push('```', '')
   return lines.join('\n')
@@ -72,6 +73,41 @@ export function makeTopologyMermaid(nodes: MermaidNode[], edges: ExportEdge[], d
 
 const nodeWidth = 195
 const nodeHeight = 80
+export type DiagramRect = { x: number; y: number; width: number; height: number }
+
+export function topologyConnectionPath(from: DiagramRect, to: DiagramRect) {
+  return getSmoothStepPath({
+    sourceX: from.x + from.width, sourceY: from.y + from.height / 2, sourcePosition: Position.Right,
+    targetX: to.x, targetY: to.y + to.height / 2, targetPosition: Position.Left,
+  })
+}
+
+/** Keep badges near their edge midpoint without obscuring cards or earlier badges. */
+export function placeEdgeBadge(text: string, centerX: number, centerY: number, obstacles: DiagramRect[], preferredY?: { top: number; bottom: number }): DiagramRect {
+  const width = Array.from(text).reduce((size, char) => size + (char.codePointAt(0)! > 255 ? 12 : 8), 10)
+  const height = 20, gap = 4
+  const x = centerX - width / 2
+  // A badge at this x cannot intersect rectangles within these y intervals.
+  const forbidden = obstacles
+    .filter((rect) => x < rect.x + rect.width + gap && x + width > rect.x - gap)
+    .map((rect) => ({ top: rect.y - height / 2 - gap, bottom: rect.y + rect.height + height / 2 + gap }))
+    .sort((a, b) => a.top - b.top)
+  const merged: typeof forbidden = []
+  for (const interval of forbidden) {
+    const last = merged.at(-1)
+    if (last && interval.top <= last.bottom) last.bottom = Math.max(last.bottom, interval.bottom)
+    else merged.push(interval)
+  }
+  const conflict = merged.find(({ top, bottom }) => centerY > top && centerY < bottom)
+  if (conflict) {
+    const topInside = preferredY && conflict.top - height / 2 >= preferredY.top
+    const bottomInside = preferredY && conflict.bottom + height / 2 <= preferredY.bottom
+    centerY = topInside !== bottomInside
+      ? (topInside ? conflict.top : conflict.bottom)
+      : (centerY - conflict.top <= conflict.bottom - centerY ? conflict.top : conflict.bottom)
+  }
+  return { x, y: centerY - height / 2, width, height }
+}
 export const defaultExportPadding = 28
 export const maxExportPadding = 200
 export const exportPixelLimit = 16_000_000
@@ -114,13 +150,13 @@ export function makeTopologySvg(nodes: ExportNode[], edges: ExportEdge[], palett
     bottom = Math.max(bottom, node.y + nodeHeight)
     byId.set(node.id, node)
   }
-  const connections = edges.flatMap(({ source, target }) => {
+  const obstacles: DiagramRect[] = nodes.map(({ x, y }) => ({ x, y, width: nodeWidth, height: nodeHeight }))
+  const connections = edges.flatMap(({ source, target, label }) => {
     const from = byId.get(source), to = byId.get(target)
     if (!from || !to) return []
-    const [path] = getSmoothStepPath({
-      sourceX: from.x + nodeWidth, sourceY: from.y + nodeHeight / 2, sourcePosition: Position.Right,
-      targetX: to.x, targetY: to.y + nodeHeight / 2, targetPosition: Position.Left,
-    })
+    const [path, labelX, labelY] = topologyConnectionPath(
+      { ...from, width: nodeWidth, height: nodeHeight }, { ...to, width: nodeWidth, height: nodeHeight },
+    )
     const bounds = pathBounds(path)
     if (bounds) {
       left = Math.min(left, bounds.left)
@@ -128,7 +164,16 @@ export function makeTopologySvg(nodes: ExportNode[], edges: ExportEdge[], palett
       right = Math.max(right, bounds.right)
       bottom = Math.max(bottom, bounds.bottom)
     }
-    return [{ path, edge: palette.kinds[from.kind].edge, kind: from.kind }]
+    const text = label?.trim()
+    const badge = text ? placeEdgeBadge(text, labelX, labelY, obstacles) : undefined
+    if (badge) {
+      obstacles.push(badge)
+      left = Math.min(left, badge.x)
+      right = Math.max(right, badge.x + badge.width)
+      top = Math.min(top, badge.y)
+      bottom = Math.max(bottom, badge.y + badge.height)
+    }
+    return [{ path, edge: palette.kinds[from.kind].edge, kind: from.kind, text, labelX, labelY, badge }]
   })
   const width = Math.ceil(right - left + padding * 2)
   const height = Math.ceil(bottom - top + padding * 2)
@@ -138,6 +183,12 @@ export function makeTopologySvg(nodes: ExportNode[], edges: ExportEdge[], palett
     `<marker id="arrow-${kind}" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z" fill="${escapeXml(edge)}"/></marker>`).join('')
   const connectionPaths = connections.map(({ path, edge, kind }) =>
     `<path d="${path}" fill="none" stroke="${escapeXml(edge)}" stroke-width="1.5" marker-end="url(#arrow-${kind})"/>`).join('')
+  const leaders = connections.map(({ badge, labelX, labelY, edge }) => badge && badge.y + badge.height / 2 !== labelY
+    ? `<line class="edge-badge-leader" x1="${labelX}" y1="${labelY}" x2="${labelX}" y2="${badge.y + badge.height / 2}" stroke="${escapeXml(edge)}" stroke-width="1" stroke-dasharray="2 2"/>`
+    : '').join('')
+  const edgeLabels = connections.map(({ text, badge }) => text && badge
+    ? `<g class="edge-badge"><rect x="${badge.x}" y="${badge.y}" width="${badge.width}" height="${badge.height}" rx="4" fill="${escapeXml(palette.surface)}"/><text x="${badge.x + badge.width / 2}" y="${badge.y + badge.height / 2}" font-size="11" font-family="monospace" textLength="${badge.width - 10}" lengthAdjust="spacingAndGlyphs" dominant-baseline="central" text-anchor="middle" fill="${escapeXml(palette.text)}">${escapeXml(text)}</text></g>`
+    : '').join('')
   const cards = nodes.map(({ x, y, kind, name, subtitle, status }) => {
     const tone = escapeXml(palette.kinds[kind].tone)
     return `<g transform="translate(${x} ${y})"><title>${escapeXml(name)}</title>
@@ -152,7 +203,7 @@ export function makeTopologySvg(nodes: ExportNode[], edges: ExportEdge[], palett
   const background = options.transparent ? '' : `<rect x="${originX}" y="${originY}" width="${width}" height="${height}" fill="${escapeXml(palette.canvas)}"/>`
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${originX} ${originY} ${width} ${height}" font-family="system-ui, sans-serif">
 <title>StackAtlas</title><defs><clipPath id="node-text"><rect x="10" width="173" height="80"/></clipPath>${markers}</defs>
-${background}${connectionPaths}${cards}</svg>`
+${background}${connectionPaths}${leaders}${cards}${edgeLabels}</svg>`
   return { svg, width, height }
 }
 
