@@ -1,17 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, ClipboardCopy, Copy, Crosshair, FolderKanban, GitBranch, Layers3, Plus, Zap } from 'lucide-react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { ArrowDown, ArrowUp, ArrowUpRight, ClipboardCopy, Copy, Crosshair, FolderKanban, GitBranch, GripVertical, Layers3, Plus, Zap } from 'lucide-react'
 import { demoText } from './demo'
 import type { ProjectMarkdownOptions } from './handoff'
-import { byRecentActivity, getStatus, projectLinks, type Project, type Resource } from './model'
+import { getStatus, projectLinks, type Project, type Resource } from './model'
 import { usePreferences } from './preferences'
 import { InlineContext, LastTouched } from './ProjectContext'
 import { Badge, EmptyState, KindIcon, kindIcons } from './ui'
 
-const lanes = [
-  { title: 'Active / In progress', statuses: ['In progress'] },
-  { title: 'Paused / Blocked', statuses: ['Paused', 'Critical'] },
-  { title: 'Ready / Maintenance', statuses: ['Synced'] },
-] as const
+import { orderedQueueProjects, queueFilterMatches, queueFilters, queueLane, queueLanes, type QueueFilter } from './queueOrder'
 
 type QueueActions = {
   focusCanvas: (resource: Resource) => void
@@ -22,13 +18,27 @@ type QueueActions = {
   duplicateDisabled: boolean
 }
 
-function ProjectCard({ project, resources, now, today, focus, actions }: {
+type CardOrderActions = {
+  up?: () => void
+  down?: () => void
+  start: (event: DragEvent<HTMLElement>) => void
+  over: (event: DragEvent<HTMLElement>) => void
+  drop: (event: DragEvent<HTMLElement>) => void
+  leave: (event: DragEvent<HTMLElement>) => void
+  end: () => void
+  dragging: boolean
+  target: boolean
+  busy: boolean
+}
+
+function ProjectCard({ project, resources, now, today, focus, actions, order }: {
   project: Project
   resources: Resource[]
   today: string
   now: number
   focus: { id: string } | null
   actions: QueueActions
+  order: CardOrderActions
 }) {
   const { t } = usePreferences()
   const [showCost, setShowCost] = useState(true)
@@ -46,8 +56,15 @@ function ProjectCard({ project, resources, now, today, focus, actions }: {
     })
   }, [focus])
 
-  return <article ref={card} tabIndex={-1} data-focused={Boolean(focus)} className="inventory-card project-card" aria-label={project.name}>
+  return <article ref={card} tabIndex={-1} data-focused={Boolean(focus)} className="inventory-card project-card" aria-label={project.name}
+    data-queue-dragging={order.dragging} data-queue-drop-target={order.target}
+    onDragOver={order.over} onDrop={order.drop} onDragLeave={order.leave}>
     <div className="project-status"><Badge status={getStatus(project, today)} /><LastTouched project={project} now={now} /></div>
+    <div className="queue-order-controls">
+      <span className="queue-drag-handle" draggable={!order.busy} aria-hidden="true" title={t('Drag to reorder')} onDragStart={order.start} onDragEnd={order.end}><GripVertical size={16} /></span>
+      <button type="button" className="icon-button queue-move-button" aria-label={t('Move {name} up', { name: project.name })} aria-disabled={order.busy || !order.up} onClick={() => { if (!order.busy) order.up?.() }}><ArrowUp size={15} aria-hidden /></button>
+      <button type="button" className="icon-button queue-move-button" aria-label={t('Move {name} down', { name: project.name })} aria-disabled={order.busy || !order.down} onClick={() => { if (!order.busy) order.down?.() }}><ArrowDown size={15} aria-hidden /></button>
+    </div>
     <div className="inventory-card-title"><KindIcon kind="project" /><div className="min-w-0"><h3 className="mono">{project.name}</h3>{project.stack && <p>{project.stack}</p>}</div></div>
     {project.repository && <a className="text-link" href={project.repository} target="_blank" rel="noreferrer"><GitBranch size={14} />{t('Repository')} <ArrowUpRight size={12} /></a>}
     <InlineContext project={project} field="nextSteps" />
@@ -80,8 +97,10 @@ function ProjectCard({ project, resources, now, today, focus, actions }: {
   </article>
 }
 
-export function ExecutionQueue({ resources, today, now, focus, create, loadStarterTemplate, ...actions }: QueueActions & {
+export function ExecutionQueue({ resources, queueOrder, reorderProject, today, now, focus, create, loadStarterTemplate, ...actions }: QueueActions & {
   resources: Resource[]
+  queueOrder?: string[]
+  reorderProject: (sourceId: string, targetId: string) => Promise<boolean>
   today: string
   now: number
   focus: { id: string } | null
@@ -89,7 +108,38 @@ export function ExecutionQueue({ resources, today, now, focus, create, loadStart
   loadStarterTemplate?: () => void
 }) {
   const { t } = usePreferences()
-  const projects = resources.filter((resource) => resource.kind === 'project').sort(byRecentActivity)
+  const [filter, setFilter] = useState<QueueFilter>('All')
+  const [draggedId, setDraggedId] = useState<string | null>(null)
+  const [dropTarget, setDropTarget] = useState<string | null>(null)
+  const [working, setWorking] = useState(false)
+  const [message, setMessage] = useState('')
+  const projects = orderedQueueProjects(resources, queueOrder)
+  useEffect(() => {
+    if (focus) setFilter('All')
+  }, [focus])
+
+  const visible = projects.filter((project) => queueFilterMatches(project, filter))
+  function clearDrag() {
+    setDraggedId(null)
+    setDropTarget(null)
+  }
+  function canDrop(target: Project) {
+    const source = visible.find((project) => project.id === draggedId)
+    return !working && source && source.id !== target.id && queueLane(source.status) === queueLane(target.status)
+  }
+  async function move(sourceId: string, targetId: string) {
+    if (working) return
+    clearDrag()
+    setWorking(true)
+    setMessage('')
+    try {
+      if (!await reorderProject(sourceId, targetId)) setMessage(t('Unable to reorder this project. Try again.'))
+    } catch {
+      setMessage(t('Unable to reorder this project. Try again.'))
+    } finally {
+      setWorking(false)
+    }
+  }
   if (!projects.length) return <section className="panel"><EmptyState icon={<FolderKanban size={25} />} title={t('No projects in the queue.')}>
     <p>{t('Add a project and record its next step to get started.')}</p>
     <div className="empty-actions">
@@ -97,16 +147,55 @@ export function ExecutionQueue({ resources, today, now, focus, create, loadStart
       {loadStarterTemplate && <button type="button" className="button" onClick={loadStarterTemplate}><Layers3 size={15} />{t('Load Starter Template')}</button>}
     </div>
   </EmptyState></section>
-  return <div className="kanban">
-    {lanes.map(({ title, statuses }) => {
-      const items = projects.filter((project) => statuses.some((status) => status === project.status))
+  return <>
+    <div className="queue-filter-row" role="group" aria-label={t('Filter projects')}>
+      {queueFilters.map((choice) => <button className="button" type="button" key={choice} aria-pressed={filter === choice}
+        onClick={() => { clearDrag(); setFilter(choice) }}>{t(choice)} <span className="mono">{projects.filter((project) => queueFilterMatches(project, choice)).length}</span></button>)}
+    </div>
+    {message && <p role="alert" className="empty-inline">{message}</p>}
+    <div className="kanban" data-queue-filter={filter}>
+    {queueLanes.map(({ title, statuses }) => {
+      const items = visible.filter((project) => statuses.some((status) => status === project.status))
+      if (filter !== 'All' && !items.length) return null
       return <section className="panel kanban-column" key={title}>
         <header className="panel-header"><h2>{t(title)}</h2><span className="panel-count mono">{items.length}</span></header>
         <div className="kanban-cards">
-          {items.length ? items.map((project) => <ProjectCard key={project.id} project={project} resources={resources} today={today} now={now}
-            focus={focus?.id === project.id ? focus : null} actions={actions} />) : <p className="empty-inline">{t('No projects')}</p>}
+          {items.length ? items.map((project, index) => <ProjectCard key={project.id} project={project} resources={resources} today={today} now={now}
+            focus={focus?.id === project.id ? focus : null} actions={actions} order={{
+              up: index > 0 ? () => void move(project.id, items[index - 1].id) : undefined,
+              down: index + 1 < items.length ? () => void move(project.id, items[index + 1].id) : undefined,
+              dragging: project.id === draggedId,
+              target: project.id === dropTarget,
+              busy: working,
+              start: (event) => {
+                if (working) { event.preventDefault(); return }
+                event.dataTransfer.effectAllowed = 'move'
+                event.dataTransfer.setData('text/plain', project.id)
+                setDraggedId(project.id)
+              },
+              over: (event) => {
+                if (!canDrop(project)) return
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'move'
+                setDropTarget(project.id)
+              },
+              drop: (event) => {
+                if (!canDrop(project) || event.dataTransfer.getData('text/plain') !== draggedId) return
+                event.preventDefault()
+                event.stopPropagation()
+                void move(draggedId!, project.id)
+              },
+              leave: (event) => {
+                if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+                  setDropTarget((current) => current === project.id ? null : current)
+                }
+              },
+              end: clearDrag,
+            }} />) : <p className="empty-inline">{t('No projects')}</p>}
         </div>
       </section>
     })}
+    {!visible.length && <p className="empty-inline">{t('No projects match this filter.')}</p>}
   </div>
+  </>
 }
