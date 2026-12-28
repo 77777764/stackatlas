@@ -1,9 +1,14 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { cloneElement, useEffect, useId, useRef, type ReactElement, type ReactNode } from 'react'
 import { Box, CircleAlert, CircleCheck, Database as DatabaseIcon, Globe2, Layers3, Pause, Server, Timer, X, Zap } from 'lucide-react'
 import type { ResourceKind, Status } from './model'
 import { usePreferences } from './preferences'
 
 export const kindIcons = { domain: Globe2, project: Box, database: DatabaseIcon, service: Server, subscription: Layers3 }
+
+export function Field({ label, children }: { label: string; children: ReactElement<{ 'aria-labelledby'?: string }> }) {
+  const labelId = useId()
+  return <label className="field"><span id={labelId}>{label}</span>{cloneElement(children, { 'aria-labelledby': labelId })}</label>
+}
 
 const statusIcons = {
   Healthy: CircleCheck,

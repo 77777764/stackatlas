@@ -26,7 +26,7 @@ type ResourceNode = Node<{
 }, 'resource'>
 function resourceSubtitle(resource: Resource, t: Translator, money: (amount: number) => string) {
   switch (resource.kind) {
-    case 'domain': return resource.registrar
+    case 'domain': return resource.registrar || t('Domain')
     case 'project': return resource.stack || t('Project')
     case 'database': return `${displayChoice(resource.engine, t)} · ${t(resource.environment)}`
     case 'service': return `${t(resource.serviceType)} · ${t(resource.environment)}`

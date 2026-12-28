@@ -304,10 +304,10 @@ h1, h2, h3, p { margin: 0; }
 .overview-identity > span:last-child { color: var(--muted); font-size: 10px; }
 .overview-row .badge { align-self: center; }
 .overview-value { color: var(--secondary); font-size: 11px; }
-.overview-value[data-tone="Critical"] { color: var(--critical); }
-.overview-value[data-tone="Expiring soon"] { color: var(--warning); }
+.overview-value[data-tone="Critical"], time[data-tone="Critical"] { color: var(--critical); }
+.overview-value[data-tone="Expiring soon"], time[data-tone="Expiring soon"] { color: var(--warning); }
 
-.renewal-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
+.renewal-stats { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 13px; }
 .cost-breakdown { overflow: hidden; }
 .cost-breakdown table { table-layout: fixed; white-space: normal; overflow-wrap: anywhere; }
 .cost-breakdown tr > :not(:first-child) { width: 23%; text-align: right; }
@@ -447,6 +447,8 @@ button.node-tag:hover { color: var(--accent); border-color: var(--accent-border)
 .field textarea { resize: vertical; min-height: 70px; }
 .field input::placeholder, .field textarea::placeholder { color: var(--muted); opacity: 1; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.ssl-hint { grid-column: 1 / -1; color: var(--muted); font-size: 11px; }
+.field-grid .checkbox-row { align-self: end; min-height: 36px; }
 .checkbox-row { display: flex; align-items: center; gap: 7px; min-height: 27px; color: var(--secondary); font-size: 12px; }
 .checkbox-row input { accent-color: var(--accent); }
 .link-field { padding: 3px 8px 6px; border: 1px solid var(--border); border-radius: 5px; }
@@ -562,6 +564,7 @@ button.node-tag:hover { color: var(--accent); border-color: var(--accent-border)
   .breadcrumb { display: none; }
   .main-content { padding-inline: 18px; }
   .database-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .renewal-stats:has(> :nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kanban { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 790px) {
@@ -593,8 +596,9 @@ button.node-tag:hover { color: var(--accent); border-color: var(--accent-border)
   .cost-category { grid-template-columns: 1fr; }
   .compact-stat .stat-symbol { display: none; }
   .compact-stat strong { font-size: 19px; }
-  .compact-stat:last-child { grid-column: 1 / -1; }
-  .compact-stat:last-child div { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; }
+  .renewal-stats { grid-auto-flow: row; }
+  .compact-stat:nth-child(odd):last-child { grid-column: 1 / -1; }
+  .compact-stat:nth-child(odd):last-child div { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; }
   .stats-grid, .renewal-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
   .graph-legend > div { flex-wrap: wrap; gap: 4px; text-align: center; font-size: 9px; }
   .graph-legend svg { width: 11px; height: 11px; }

@@ -1,5 +1,5 @@
 import { displayError, type Language, type Translator } from './i18n'
-import { defaultCurrency, exportSchema, localDate, renewalDate, stripEmptyEndpoint, type Currency, type Renewal, type Resource } from './model'
+import { defaultCurrency, exportSchema, localDate, reminderDays, renewalEvents, stripEmptyEndpoint, type Currency, type Renewal, type RenewalEvent, type Resource } from './model'
 
 function download(content: string, name: string, type: string) {
   downloadBlob(new Blob([content], { type }), name)
@@ -198,33 +198,35 @@ function foldCalendar(line: string) {
   return lines.join('\r\n')
 }
 
-function renewalEvent(resource: Renewal, t: Translator, stamp: string) {
-  const date = renewalDate(resource).replaceAll('-', '')
-  const summary = escapeCalendar(`${t(resource.kind === 'domain' ? 'Domain renewal' : 'Subscription billing')}: ${resource.name}`)
+function calendarEvent({ resource, type, date }: RenewalEvent, t: Translator, stamp: string) {
+  const day = date.replaceAll('-', '')
+  const label = type === 'ssl' ? 'SSL expiry' : resource.kind === 'domain' ? 'Domain renewal' : 'Subscription billing'
+  const summary = escapeCalendar(`${t(label)}: ${resource.name}`)
   return [
     'BEGIN:VEVENT',
-    `UID:${resource.id}-${date}@stackatlas.local`,
+    `UID:${resource.id}${type === 'ssl' ? '.ssl' : ''}-${day}@stackatlas.local`,
     `DTSTAMP:${stamp}`,
-    `DTSTART;VALUE=DATE:${date}`,
+    `DTSTART;VALUE=DATE:${day}`,
     `SUMMARY:${summary}`,
     `DESCRIPTION:${escapeCalendar(resource.notes || t('Renewal tracked in StackAtlas.'))}`,
     'BEGIN:VALARM',
     'ACTION:DISPLAY',
-    'TRIGGER:-P7D',
+    `TRIGGER:-P${reminderDays[type]}D`,
     `DESCRIPTION:${summary}`,
     'END:VALARM',
     'END:VEVENT',
   ]
 }
 
-export function renewalCalendar(resources: Renewal[], t: Translator, language: Language) {
+export function renewalCalendar(resources: Renewal[], t: Translator, language: Language, from?: string) {
   const stamp = new Date().toISOString().replaceAll(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
   return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     `PRODID:-//StackAtlas//Renewals//${language === 'pt-BR' ? 'PT' : 'EN'}`,
     'CALSCALE:GREGORIAN',
-    ...resources.flatMap((resource) => renewalEvent(resource, t, stamp)),
+    ...resources.flatMap(renewalEvents).filter(({ date }) => !from || date >= from)
+      .flatMap((event) => calendarEvent(event, t, stamp)),
     'END:VCALENDAR',
     '',
   ].map(foldCalendar).join('\r\n')
@@ -234,7 +236,7 @@ export function exportReminder(resource: Renewal, t: Translator, language: Langu
   download(renewalCalendar([resource], t, language), `stackatlas-${resource.id}.ics`, 'text/calendar;charset=utf-8')
 }
 
-export function exportAllRenewals(resources: Renewal[], t: Translator, language: Language) {
+export function exportAllRenewals(resources: Renewal[], t: Translator, language: Language, today: string) {
   if (!resources.length) return
-  download(renewalCalendar(resources, t, language), 'stackatlas-renewals.ics', 'text/calendar;charset=utf-8')
+  download(renewalCalendar(resources, t, language, today), 'stackatlas-renewals.ics', 'text/calendar;charset=utf-8')
 }

@@ -52,15 +52,31 @@ export function endpointUrl(value: string | undefined | null) {
 
 const endpointSchema = z.string().trim().max(500).refine((value) => !value || endpointUrl(value) !== null, 'Use an HTTPS URL without credentials, query parameters, or a fragment.')
 
+const hostname = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
+const nameserverSchema = z.string().trim().max(253).regex(hostname, 'Enter a nameserver such as ns1.example.com.')
+
+export function parseNameservers(value: string) {
+  const hosts = value.toLowerCase().split(/[\s,]+/).filter(Boolean).map((host) => host.replace(/\.$/, ''))
+  return [...new Set(hosts)]
+}
+
 const domainSchema = z.strictObject({
   ...commonFields,
   kind: z.literal('domain'),
-  name: nameSchema.regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i, 'Enter a domain such as example.com.'),
-  registrar: nameSchema,
+  name: nameSchema.regex(hostname, 'Enter a domain such as example.com.'),
+  registrar: z.string().trim().max(resourceNameLimit).optional(),
+  nameservers: z.array(nameserverSchema).optional(),
+  sslExpiresOn: dateSchema.optional(),
   expiresOn: dateSchema,
   autoRenew: z.boolean(),
   annualCost: moneySchema,
   projectId: idSchema.nullable(),
+}).transform((domain) => {
+  // Leave unused fields out of stored records and version 1 backups.
+  if (!domain.registrar) delete domain.registrar
+  if (!domain.nameservers?.length) delete domain.nameservers
+  if (!domain.sslExpiresOn) delete domain.sslExpiresOn
+  return domain
 })
 
 const projectSchema = z.strictObject({
@@ -212,19 +228,36 @@ export function isRenewal(resource: Resource): resource is Renewal {
   return resource.kind === 'domain' || resource.kind === 'subscription'
 }
 
+export type RenewalEvent = { resource: Renewal; type: 'renewal' | 'ssl'; date: string }
+export const reminderDays = { renewal: 7, ssl: 30 } as const
+
+/** Certificate expiry is a separate reminder, never a second bill. */
+export function renewalEvents(resource: Renewal) {
+  const events: RenewalEvent[] = [{ resource, type: 'renewal', date: renewalDate(resource) }]
+  if (resource.kind === 'domain' && resource.sslExpiresOn) {
+    events.push({ resource, type: 'ssl', date: resource.sslExpiresOn })
+  }
+  return events
+}
+
+export function expiryStatus(date: string, today: string, type: RenewalEvent['type']) {
+  const days = daysUntil(date, today)
+  if (days <= 3) return 'Critical'
+  if (days <= (type === 'ssl' ? reminderDays.ssl : 14)) return 'Expiring soon'
+  return 'Healthy'
+}
+
 export function getStatus(resource: Resource, today: string): Status {
   if (resource.kind === 'project' && resource.status === 'Synced') return 'Live'
   if (!isRenewal(resource)) return resource.status
-  const days = daysUntil(renewalDate(resource), today)
-  if (days <= 3) return 'Critical'
-  if (days <= 14) return 'Expiring soon'
-  return 'Healthy'
+  const statuses = renewalEvents(resource).map(({ date, type }) => expiryStatus(date, today, type))
+  return statuses.includes('Critical') ? 'Critical' : statuses.includes('Expiring soon') ? 'Expiring soon' : 'Healthy'
 }
 
 export function makeResource(kind: ResourceKind, today: string): Resource {
   const common = { id: crypto.randomUUID(), name: '', notes: '' }
   switch (kind) {
-    case 'domain': return { ...common, kind, registrar: '', expiresOn: today, autoRenew: false, annualCost: 0, projectId: null }
+    case 'domain': return { ...common, kind, expiresOn: today, autoRenew: false, annualCost: 0, projectId: null }
     case 'project': return { ...common, kind, status: 'In progress', stack: '', repository: '', nextSteps: '', databaseIds: [], subscriptionIds: [] }
     case 'database': return { ...common, kind, engine: 'PostgreSQL', environment: 'Prod', status: 'Healthy', subscriptionIds: [] }
     case 'service': return { ...common, kind, serviceType: 'Worker', environment: 'Staging', status: 'Healthy', subscriptionIds: [] }
