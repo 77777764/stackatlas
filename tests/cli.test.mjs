@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { readFile } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -23,6 +23,11 @@ function runCli(args, env = {}) {
     child.once('error', rejectRun)
     child.once('exit', (code) => resolveRun({ code, stdout, stderr }))
   })
+}
+
+async function expectedBundledAppPath() {
+  const distPath = fileURLToPath(new URL('../dist', import.meta.url))
+  return realpath(distPath).catch(() => distPath)
 }
 
 async function freePort() {
@@ -124,7 +129,81 @@ test('help documents doctor, --no-open, --port, --host, and the PORT environment
   assert.match(stdout, /--port <port>/)
   assert.match(stdout, /--host <host>/)
   assert.match(stdout, /--no-open/)
+  assert.match(stdout, /--export-json/)
+  assert.match(stdout, /--print-path/)
   assert.match(stdout, /PORT environment variable/)
+})
+
+test('--print-path prints only the resolved bundled app path and exits', async () => {
+  const expected = await expectedBundledAppPath()
+  for (const args of [['--print-path'], ['doctor', '--print-path']]) {
+    const { code, stdout, stderr } = await runCli(args)
+    assert.equal(code, 0, stderr)
+    assert.equal(stderr, '')
+    assert.equal(stdout.trim(), expected)
+    assert.equal(stdout.trim().split('\n').length, 1)
+  }
+})
+
+test('--export-json prints parseable local state JSON without starting the server', async () => {
+  const port = await freePort()
+  const expectedPath = await expectedBundledAppPath()
+
+  for (const args of [
+    ['--export-json', '--port', String(port)],
+    ['doctor', '--export-json', '--port', String(port)],
+  ]) {
+    const { code, stdout, stderr } = await runCli(args)
+    assert.equal(code, 0, stderr)
+    assert.equal(stderr, '')
+
+    const info = JSON.parse(stdout)
+    assert.equal(info.name, 'stackatlas')
+    assert.equal(info.nodeVersion, process.version)
+    assert.equal(typeof info.nodeSupported, 'boolean')
+    assert.equal(info.minimumNodeVersion, '>=22.12.0')
+    assert.equal(info.cwd, process.cwd())
+    assert.equal(info.bundledAppPath, expectedPath)
+    assert.equal(typeof info.buildPresent, 'boolean')
+    assert.equal(info.host, 'localhost')
+    assert.equal(info.hostSource, 'default')
+    assert.equal(info.port, port)
+    assert.equal(info.portSource, '--port')
+    assert.equal(info.portStatus, 'free')
+    assert.equal(info.url, `http://localhost:${port}`)
+    assert.equal(info.localStorage.type, 'browser IndexedDB')
+    assert.equal(info.localStorage.database, 'stackatlas')
+    assert.equal(info.localStorage.origin, `http://localhost:${port}`)
+    assert.match(info.localStorage.note, /no server-side data file/)
+  }
+
+  const fromEnv = await runCli(['--export-json'], { PORT: String(port) })
+  assert.equal(fromEnv.code, 0, fromEnv.stderr)
+  const envInfo = JSON.parse(fromEnv.stdout)
+  assert.equal(envInfo.port, port)
+  assert.equal(envInfo.portSource, 'PORT')
+})
+
+test('--export-json and --print-path conflict and still validate --port, --host, and commands', async () => {
+  const conflict = await runCli(['--print-path', '--export-json'])
+  assert.equal(conflict.code, 1)
+  assert.match(conflict.stderr, /--print-path and --export-json cannot be used together\./)
+
+  const badPort = await runCli(['--export-json', '--port', '70000'])
+  assert.equal(badPort.code, 1)
+  assert.match(badPort.stderr, /--port must be an integer from 1 to 65535\./)
+
+  const badPrintPort = await runCli(['--print-path', '--port', 'abc'])
+  assert.equal(badPrintPort.code, 1)
+  assert.match(badPrintPort.stderr, /--port must be an integer from 1 to 65535\./)
+
+  const badHost = await runCli(['--export-json', '--host', '0.0.0.0'])
+  assert.equal(badHost.code, 1)
+  assert.match(badHost.stderr, /--host must be a loopback address/)
+
+  const unknown = await runCli(['bogus', '--print-path'])
+  assert.equal(unknown.code, 1)
+  assert.match(unknown.stderr, /Unknown command "bogus"/)
 })
 
 test('the server honours PORT and --host when the build is present', { skip: !existsSync(distIndex) }, async () => {

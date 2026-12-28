@@ -14,15 +14,18 @@ const loopbackHosts = ['127.0.0.1', '::1']
 const unavailableHostCodes = ['EADDRNOTAVAIL', 'EAFNOSUPPORT', 'EPROTONOSUPPORT']
 const defaultPort = 4173
 const minimumNodeVersion = [22, 12, 0]
-const usage = 'Usage: stackatlas [--port <port>] [--host <host>] [--no-open]\n'
-  + '       stackatlas doctor [--port <port>] [--host <host>]\n\n'
+const usage = 'Usage: stackatlas [--port <port>] [--host <host>] [--no-open] [--export-json] [--print-path]\n'
+  + '       stackatlas doctor [--port <port>] [--host <host>] [--export-json] [--print-path]\n\n'
   + 'Serves the bundled app on localhost. Default port: 4173. Default host: localhost.\n\n'
   + 'Options:\n'
   + '  --port <port>  Set the starting port (overrides the PORT environment variable).\n'
   + '  --host <host>  Bind to a loopback address (localhost, 127.0.0.1, ::1, or 127.x.y.z).\n'
   + '  --no-open      Start the server without opening a browser.\n'
+  + '  --export-json  Print local state and diagnostics as JSON and exit.\n'
+  + '  --print-path   Print the resolved bundled app path and exit.\n'
   + '  -h, --help     Show this help message.\n\n'
-  + 'Run "stackatlas doctor" to check the Node.js version, local storage, and port status.'
+  + 'Run "stackatlas doctor" to check the Node.js version, local storage, and port status.\n'
+  + 'The workspace backup itself lives in your browser IndexedDB; export it from the browser UI.'
 const contentTypes = {
   '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
@@ -166,15 +169,23 @@ function nodeVersionSupported() {
   })
 }
 
-async function doctor({ port, source }, { host, bindHosts, urlHost, source: hostSource }) {
+async function bundledApp() {
   const distPath = resolve(fileURLToPath(new URL('../dist/', import.meta.url)))
   const directory = await realpath(distPath).catch(() => null)
-  let buildStatus = 'missing (run npm run build in a source checkout or reinstall the npm package)'
+  let present = false
   if (directory) {
     try {
-      if (await findFile(directory, '/index.html')) buildStatus = 'present'
+      present = Boolean(await findFile(directory, '/index.html'))
     } catch { /* Report the build as missing instead of failing the check. */ }
   }
+  return { distPath, directory, path: directory ?? distPath, present }
+}
+
+async function doctor({ port, source }, { host, bindHosts, urlHost, source: hostSource }) {
+  const app = await bundledApp()
+  const buildStatus = app.present
+    ? 'present'
+    : 'missing (run npm run build in a source checkout or reinstall the npm package)'
 
   const origin = `http://${urlHost}:${port}`
   console.log([
@@ -182,12 +193,38 @@ async function doctor({ port, source }, { host, bindHosts, urlHost, source: host
     '',
     `Node version: ${process.version} (required: >=${minimumNodeVersion.join('.')})${nodeVersionSupported() ? '' : ' — unsupported, upgrade Node.js'}`,
     `Local storage path: browser IndexedDB database "stackatlas" for ${origin} (stored by your browser for this origin; there is no server-side data file)`,
-    `Bundled app path: ${directory ?? distPath} (${buildStatus})`,
+    `Bundled app path: ${app.path} (${buildStatus})`,
     `Host: ${host} (from ${hostSource})`,
     `Port: ${port} (from ${source})`,
     `Port status: ${await checkPort(port, bindHosts)}`,
     `URL: ${origin}`,
   ].join('\n'))
+}
+
+async function exportJson({ port, source }, { host, bindHosts, urlHost, source: hostSource }) {
+  const app = await bundledApp()
+  const origin = `http://${urlHost}:${port}`
+  console.log(JSON.stringify({
+    name: 'stackatlas',
+    nodeVersion: process.version,
+    nodeSupported: nodeVersionSupported(),
+    minimumNodeVersion: `>=${minimumNodeVersion.join('.')}`,
+    cwd: process.cwd(),
+    bundledAppPath: app.path,
+    buildPresent: app.present,
+    host,
+    hostSource,
+    port,
+    portSource: source,
+    portStatus: await checkPort(port, bindHosts),
+    url: origin,
+    localStorage: {
+      type: 'browser IndexedDB',
+      database: 'stackatlas',
+      origin,
+      note: 'Stored by your browser for this origin; there is no server-side data file. Export a workspace backup from the browser UI.',
+    },
+  }, null, 2))
 }
 
 async function listenFrom(port, bindHosts, handleRequest) {
@@ -235,6 +272,8 @@ async function main() {
       port: { type: 'string' },
       host: { type: 'string' },
       'no-open': { type: 'boolean' },
+      'export-json': { type: 'boolean' },
+      'print-path': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
     allowPositionals: true,
@@ -251,8 +290,22 @@ async function main() {
       : `Unknown command "${positionals[0]}". ${usage}`)
   }
 
+  if (values['print-path'] && values['export-json']) {
+    throw new Error('--print-path and --export-json cannot be used together.')
+  }
+
   const portConfig = resolvePort(values)
   const hostConfig = resolveHost(values)
+
+  if (values['print-path']) {
+    console.log((await bundledApp()).path)
+    return
+  }
+
+  if (values['export-json']) {
+    await exportJson(portConfig, hostConfig)
+    return
+  }
 
   if (positionals[0] === 'doctor') {
     await doctor(portConfig, hostConfig)
