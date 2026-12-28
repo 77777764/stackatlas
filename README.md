@@ -122,6 +122,8 @@ Use **Export JSON** to back up project context, activity history, linked resourc
 
 Before you import a plain or encrypted backup, review the project, node and link counts for each option. **Merge** keeps local-only resources and uses the entire backup record for matching IDs, including activity and links. It rejects conflicting resource types or a mix of currencies for recurring costs. **Replace** restores only the backup and clears reminder history. Cancel to leave your workspace unchanged.
 
+**Compare snapshots** shows what changed between two JSON backups, or between a backup and the current workspace. Choose or drop a file under **Before** or **After**. Resources and connections are listed as added (green), removed (red) or modified (amber), with the old and new value of each field side by side. Resources are matched by ID. The files are read in your browser and nothing is saved. Encrypted backups cannot be compared.
+
 Each browser origin holds its own workspace. Reuse the same localhost port, or export and import a backup to move between ports, the hosted app, or devices.
 
 ## GitHub Action
