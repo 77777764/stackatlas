@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { ArrowRight, Bell, CalendarDays, CircleDollarSign, Clock3, Database, Layers3, Plus } from 'lucide-react'
 import { byRecentActivity, currencies, daysUntil, getStatus, isRenewal, kindLabels, renewalDate, type Currency, type Renewal, type Resource, type ResourceKind } from './model'
 import { exportAllRenewals, exportReminder } from './files'
 import { recurringCosts } from './costs'
+import { CostWhatIf } from './CostWhatIf'
 import { demoText } from './demo'
 import { displayChoice, renewalTiming } from './i18n'
 import { usePreferences } from './preferences'
@@ -91,6 +93,7 @@ export function Renewals({ resources, today, inspect, create, notifications, ena
   const exportable = allEntries.filter((resource) => renewalDate(resource) >= today)
   const entries = filterExpiring ? allEntries.filter((resource) => daysUntil(renewalDate(resource), today) <= 14) : allEntries
   const costs = recurringCosts(resources)
+  const [showWhatIf, setShowWhatIf] = useState(false)
   const due = allEntries.filter((resource) => daysUntil(renewalDate(resource), today) <= 14)
   const notes = {
     granted: 'On · checks while StackAtlas is open',
@@ -118,7 +121,13 @@ export function Renewals({ resources, today, inspect, create, notifications, ena
         <div className="panel compact-stat"><span className="stat-symbol"><CalendarDays size={19} /></span><div><span>{t('Annual total')}</span><strong className="mono">{money(costs.annual)}</strong></div></div>
         <div className="panel compact-stat"><span className="stat-symbol amber"><Clock3 size={19} /></span><div><span>{t('Due in 14 days or overdue')}</span><strong className="mono">{due.length}</strong></div></div>
       </div>
-      {costs.annual > 0 && <CostBreakdown costs={costs} />}
+      {costs.annual > 0 && <>
+        <CostBreakdown costs={costs} />
+        <button type="button" className="button what-if-toggle" aria-expanded={showWhatIf} aria-controls={showWhatIf ? 'cost-what-if' : undefined} onClick={() => setShowWhatIf(!showWhatIf)}>
+          <CircleDollarSign size={15} aria-hidden />{t('Cost breakdown & what-if')}
+        </button>
+        {showWhatIf && <CostWhatIf resources={resources} today={today} />}
+      </>}
       {filterExpiring && <div className="panel renewal-filter" role="status">
         <p><Clock3 size={16} aria-hidden />{t('Showing renewals due within 14 days.')}</p>
         <button type="button" className="button" onClick={clearExpiringFilter}>{t('Show all renewals')}</button>

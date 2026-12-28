@@ -102,6 +102,8 @@ In **Domains & Subscriptions**, choose USD, BRL, EUR, or GBP under **Workspace c
 
 **Recurring costs by category** shows each category’s share of the workspace total, monthly equivalent, and annual cost. Each bill counts once, even if several resources share it. Hosting uses the same provider and plan name checks as the project summary. Other subscriptions linked to a database go under **Databases** and the rest under **SaaS & other**. The 14-day filter only affects the renewal lists.
 
+Open **Cost breakdown & what-if** to see every paid domain and subscription by annual cost, with the three most expensive marked. Clear a resource to preview the monthly and annual savings. Annual bills due in the next 30 days are listed separately, because they charge a whole year at once. The preview is never saved.
+
 The interface and the examples are available in **English** and **Brazilian Portuguese**. Choose **Light**, **Matte**, or **Obsidian Black**. StackAtlas remembers the language and theme locally.
 
 ![The StackAtlas topology canvas and linked resource inspector](docs/assets/preview-workflow.gif)
