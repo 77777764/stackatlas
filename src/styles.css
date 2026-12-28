@@ -501,6 +501,12 @@ button.node-tag:hover { color: var(--accent); border-color: var(--accent-border)
 .shortcut-guide { display: grid; gap: 6px; margin-top: 12px; font-size: 13px; }
 .shortcut-guide > div { display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 8px; }
 .template-actions { flex-wrap: wrap; justify-content: start; }
+.confirm-modal:has(.template-list) { width: 480px; max-height: calc(100dvh - 24px); overflow: auto; }
+.template-list { display: grid; gap: 8px; }
+.template-list li { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; }
+.template-list li > div:first-child { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; }
+.template-list h3 { font-size: 13px; font-weight: 650; }
+.template-summary { color: var(--secondary); font-size: 12px; }
 .confirm-modal:has(.quick-context) { width: 480px; max-height: calc(100dvh - 24px); overflow: auto; }
 .quick-context { display: grid; gap: 12px; }
 .confirm-modal h2:has(svg) { display: flex; align-items: center; gap: 7px; }
