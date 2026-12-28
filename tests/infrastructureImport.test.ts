@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
+import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
 import { exportSchema } from '../src/model'
 
 const redact = 'SHOULD_NOT_APPEAR'
@@ -221,4 +221,83 @@ test('paste rejects invalid, empty and oversized input', async () => {
   await assert.rejects(parsePastedInfrastructure('{bad'), { code: 'syntax' })
   await assert.rejects(parsePastedInfrastructure('  \n# nothing'), { code: 'empty' })
   await assert.rejects(parsePastedInfrastructure('REDIS_URL=' + 'é'.repeat(infrastructureFileLimit / 2)), { code: 'file-size' })
+})
+
+test('Compose ports are listed per service without host addresses or variables', async () => {
+  const values = await parseCompose(`
+services:
+  web:
+    build: .
+    ports: ["8080:80", "127.0.0.1:8443:443", "[::1]:9000:9000", 3000, "3000", "6060:6060/udp", "5000-5002:5000-5002"]
+  db:
+    image: postgres:16@sha256:abc
+    ports:
+      - { target: 5432, published: "15432", host_ip: 10.1.2.3, protocol: tcp }
+      - target: 53
+        protocol: udp
+  variables:
+    ports: ["\${PORT:-4000}:4000", "8000:\${INNER:-80}", "\${ALL}", "\${SHOULD_NOT_APPEAR}:81"]
+  none: { ports: [], expose: ["9000"] }
+  invalid: { ports: 80 }
+`)
+  assert.deepEqual(values, [
+    { kind: 'service', serviceType: 'API', name: 'web', ports: ['8080:80', '8443:443', '9000:9000', '3000', '6060:6060/udp', '5000-5002:5000-5002'] },
+    { kind: 'database', engine: 'PostgreSQL', name: 'db', ports: ['15432:5432', '53/udp'] },
+    { kind: 'service', serviceType: 'API', name: 'variables', ports: ['4000', '81'] },
+    { kind: 'service', serviceType: 'API', name: 'none' },
+    { kind: 'service', serviceType: 'API', name: 'invalid' },
+  ])
+  const resources = makeInfrastructureResources(values, 'Sample', 'Docker Compose', 'Local')
+  assert.deepEqual(resources.slice(2, 5).map(({ notes }) => notes), ['Ports: 15432:5432, 53/udp', 'Ports: 4000, 81', ''])
+  assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
+  assert.doesNotMatch(JSON.stringify(resources), /SHOULD_NOT_APPEAR|10\.1\.2\.3|127\.0\.0\.1/)
+})
+
+test('Dockerfile detection reads base images and exposed ports only', () => {
+  const detected = parseDockerfile([
+    '# syntax=docker/dockerfile:1',
+    'ARG NODE_VERSION=22',
+    'FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS build',
+    `ENV TOKEN=${redact}`,
+    'EXPOSE 9229',
+    'RUN npm ci && \\',
+    '  # FROM python',
+    '  npm run build',
+    'RUN <<EOF',
+    'FROM ruby:3',
+    'EXPOSE 1',
+    'EOF',
+    '',
+    'from docker.io/library/nginx:1.27 as base',
+    'expose 80/tcp 443',
+    'FROM base',
+    'EXPOSE 53/udp $PORT \\',
+    '  8080',
+  ].join('\n'))
+  assert.deepEqual(detected, {
+    stack: 'Node.js + Nginx',
+    nodes: [{ kind: 'service', name: 'Docker container', serviceType: 'API', ports: ['80', '443', '53/udp', '8080'] }],
+  })
+  assert.deepEqual(parseDockerfile('FROM postgres:16\nEXPOSE 5432').nodes, [
+    { kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL', ports: ['5432'] },
+  ])
+  // With another escape character, a trailing backslash does not continue the line.
+  assert.deepEqual(parseDockerfile('# escape=`\r\nFROM registry.example:5000/node:1\r\nRUN dir C:\\\r\nEXPOSE `\r\n  80\r\n'), {
+    stack: 'Docker', nodes: [{ kind: 'service', name: 'Docker container', serviceType: 'API', ports: ['80'] }],
+  })
+  assert.deepEqual(parseDockerfile('FROM nginx\nEXPOSE 0 65536 123/surprise 100-99 8080').nodes[0].ports, ['8080'])
+  assert.throws(() => parseDockerfile('RUN true'), { code: 'format' })
+  assert.throws(() => parseDockerfile('FROM'), { code: 'syntax' })
+  assert.throws(() => parseDockerfile('#'.repeat(infrastructureFileLimit + 1)), { code: 'file-size' })
+})
+
+test('Dockerfiles are recognized by file name and when pasted', async () => {
+  const text = '# app\nFROM golang:1.24\nEXPOSE 8080\n'
+  for (const name of ['Dockerfile', 'Dockerfile.dev', 'Dockerfile.yaml', 'api.Dockerfile', 'Containerfile']) {
+    assert.equal((await readInfrastructureFile(new File([text], name))).stack, 'Go', name)
+  }
+  await assert.rejects(() => readInfrastructureFile(new File([text], 'dockerfile-notes')), { code: 'format' })
+  assert.equal((await parsePastedInfrastructure(text)).stack, 'Go')
+  assert.equal((await parsePastedInfrastructure('ARG V=1\nFROM python:$V')).stack, 'Python')
+  assert.equal((await parsePastedInfrastructure('services: { web: { image: node } }')).stack, 'Docker Compose')
 })

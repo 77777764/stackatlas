@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { formatProjectMarkdown } from '../src/handoff'
+import { formatProjectMarkdown, formatReadmeSnippet } from '../src/handoff'
 import { makeTranslator } from '../src/i18n'
 import type { Project, Resource } from '../src/model'
 
@@ -131,4 +131,27 @@ test('requires a hosting service for multipurpose cloud subscriptions and still 
   assert.match(costs, /SES \(Transactional email\)/)
   assert.match(costs, /Communication Services/)
   assert.match(costs, /BigQuery/)
+})
+
+test('README snippet lists every resource without private details', () => {
+  const resources: Resource[] = [
+    { kind: 'subscription', id: 'plan', name: 'Pro plan', notes: 'secret note', provider: 'Neon', cycle: 'Monthly', amount: 19, billsOn: '2027-02-03' },
+    { kind: 'service', id: 'api', name: 'public | api', notes: '', serviceType: 'API', environment: 'Prod', status: 'Critical', subscriptionIds: [], url: 'https://internal.example/health' },
+    { kind: 'database', id: 'db', name: 'main_db', notes: '', engine: 'PostgreSQL', environment: 'Prod', status: 'Healthy', subscriptionIds: ['plan'] },
+    { kind: 'domain', id: 'web', name: 'atlas.example', notes: '', registrar: 'Porkbun', expiresOn: '2027-03-04', autoRenew: true, annualCost: 12, projectId: 'proj-1' },
+    baseProject(),
+  ]
+  const snippet = formatReadmeSnippet(resources, '```mermaid\nflowchart LR\n```\n', t)
+  assert.equal(snippet, [
+    '## Architecture', '',
+    '```mermaid', 'flowchart LR', '```', '',
+    '| Name | Type | Details |',
+    '| --- | --- | --- |',
+    '| atlas.example | Domain | — |',
+    '| Atlas API | Project | TypeScript · Node |',
+    '| main\\_db | Database | PostgreSQL · Prod |',
+    '| public \\| api | Service | API · Prod |',
+    '| Pro plan | Subscription | Neon |', '',
+  ].join('\n'))
+  assert.match(formatReadmeSnippet(resources, '', makeTranslator('pt-BR')), /\| Nome \| Tipo \| Detalhes \|/)
 })

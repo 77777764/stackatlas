@@ -1,3 +1,4 @@
+import { recurringCosts } from './costs'
 import type { Message, Translator } from './i18n'
 import { localDate, type Database, type Resource, type Service } from './model'
 
@@ -13,6 +14,9 @@ interface Preset {
   monthly: number
   annual: number
   hosting: Message
+  /** Services and monthly bills on top of the basic project, domain, database, service and plan. */
+  services?: readonly { type: Service['serviceType']; name: string }[]
+  bills?: readonly { name: string; amount: number }[]
 }
 
 export const presets = [
@@ -21,6 +25,10 @@ export const presets = [
   { label: 'Multi-Env App', slug: 'multi-env', stack: 'TypeScript · CI/CD', next: 'Run the migration in staging before deploying to production.', service: 'API', serviceName: 'api', engine: 'PostgreSQL', environment: 'Staging', monthly: 35, annual: 18, hosting: 'Example hosting' },
   { label: 'Self-Hosted Docker Stack', slug: 'docker-stack', stack: 'Docker Compose · Caddy', next: 'Start the stack locally and confirm health checks.', service: 'Worker', serviceName: 'compose-worker', engine: 'PostgreSQL', environment: 'Local', monthly: 5, annual: 12, hosting: 'Self-hosted infrastructure' },
   { label: 'IoT / Embedded Pipeline', slug: 'iot-edge', stack: 'MQTT · Timeseries', next: 'Connect a device and verify telemetry ingestion.', service: 'Worker', serviceName: 'telemetry-ingest', engine: 'SQLite', environment: 'Prod', monthly: 9, annual: 10, hosting: 'Edge hosting' },
+  { label: 'SaaS with Payments', slug: 'saas-payments', stack: 'Next.js · Supabase · Stripe', next: 'Send a test payment and check that the webhook arrives.', service: 'API', serviceName: 'web', engine: 'Supabase', environment: 'Prod', monthly: 20, annual: 14, hosting: 'Web hosting', services: [{ type: 'Worker', name: 'stripe-webhooks' }], bills: [{ name: 'Supabase', amount: 25 }] },
+  { label: 'LLM / RAG App', slug: 'rag-app', stack: 'Python · pgvector · LLM API', next: 'Index a few documents and compare the answers with their sources.', service: 'API', serviceName: 'chat-api', engine: 'PostgreSQL', environment: 'Prod', monthly: 25, annual: 14, hosting: 'App and database hosting', services: [{ type: 'Worker', name: 'embeddings' }, { type: 'Cache', name: 'answer-cache' }], bills: [{ name: 'LLM API', amount: 30 }] },
+  { label: 'Portfolio + Edge Functions', slug: 'portfolio', stack: 'Astro · Edge Functions', next: 'Publish the site and send a message through the contact form.', service: 'API', serviceName: 'contact-form', engine: 'SQLite', environment: 'Prod', monthly: 0, annual: 12, hosting: 'Free edge plan' },
+  { label: 'Background Jobs', slug: 'background-jobs', stack: 'Python · Celery · Redis', next: 'Retry a failed job in staging and verify it only runs once.', service: 'Worker', serviceName: 'celery-worker', engine: 'PostgreSQL', environment: 'Staging', monthly: 18, annual: 12, hosting: 'Worker hosting', services: [{ type: 'Cache', name: 'redis-broker' }, { type: 'Worker', name: 'scheduler' }] },
 ] as const satisfies readonly Preset[]
 
 export function makePreset(preset: Preset, t: Translator, now = new Date()): Resource[] {
@@ -40,8 +48,10 @@ export function makePreset(preset: Preset, t: Translator, now = new Date()): Res
   const multiEnv = preset.slug === 'multi-env'
   const prodDatabaseId = id + '-prod-db'
   const prodServiceId = id + '-prod-api'
+  const extraServices = (preset.services ?? []).map((service, index) => ({ ...service, id: `${id}-service-${index + 2}` }))
+  const extraBills = (preset.bills ?? []).map((bill, index) => ({ ...bill, id: `${id}-subscription-${index + 2}` }))
   return [
-    { kind: 'project', id: projectId, name: t(preset.label), notes, status: 'In progress', stack: preset.stack, repository: '', nextSteps: t(preset.next), updatedAt: at, databaseIds: multiEnv ? [databaseId, prodDatabaseId] : [databaseId], serviceIds: multiEnv ? [serviceId, prodServiceId] : [serviceId], subscriptionIds: [] },
+    { kind: 'project', id: projectId, name: t(preset.label), notes, status: 'In progress', stack: preset.stack, repository: '', nextSteps: t(preset.next), updatedAt: at, databaseIds: multiEnv ? [databaseId, prodDatabaseId] : [databaseId], serviceIds: [serviceId, ...(multiEnv ? [prodServiceId] : []), ...extraServices.map((service) => service.id)], subscriptionIds: extraBills.map((bill) => bill.id) },
     { kind: 'domain', id: domainId, name: preset.slug + '.example', notes, registrar: t('Example registrar'), expiresOn: localDate(domainDate), autoRenew: false, annualCost: preset.annual, projectId },
     { kind: 'database', id: databaseId, name: preset.slug + (multiEnv ? '-staging-db' : '-db'), notes, engine: preset.engine, environment: preset.environment, status: 'Healthy', subscriptionIds },
     { kind: 'service', id: serviceId, name: preset.slug + (multiEnv ? '-staging-' : '-') + preset.serviceName, notes, serviceType: preset.service, environment: preset.environment, status: 'Healthy', subscriptionIds },
@@ -50,5 +60,13 @@ export function makePreset(preset: Preset, t: Translator, now = new Date()): Res
       { kind: 'database', id: prodDatabaseId, name: preset.slug + '-prod-db', notes, engine: preset.engine, environment: 'Prod', status: 'Healthy', subscriptionIds },
       { kind: 'service', id: prodServiceId, name: preset.slug + '-prod-api', notes, serviceType: preset.service, environment: 'Prod', status: 'Healthy', subscriptionIds },
     ] satisfies Resource[] : []),
+    ...extraServices.map((service): Resource => ({ kind: 'service', id: service.id, name: preset.slug + '-' + service.name, notes, serviceType: service.type, environment: preset.environment, status: 'Healthy', subscriptionIds })),
+    ...extraBills.map((bill): Resource => ({ kind: 'subscription', id: bill.id, name: bill.name, notes, provider: bill.name, cycle: 'Monthly', amount: bill.amount, billsOn: localDate(billDate) })),
   ]
+}
+
+/** What a preset adds, for the summary in the picker. */
+export function presetSummary(preset: Preset, t: Translator) {
+  const resources = makePreset(preset, t)
+  return { count: resources.length, monthly: recurringCosts(resources).annual / 12, tags: preset.stack.split(' · ') }
 }

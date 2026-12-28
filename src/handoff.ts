@@ -1,6 +1,6 @@
 import { demoText } from './demo'
 import { displayChoice, makeTranslator, type Language, type Translator } from './i18n'
-import { currencies, defaultCurrency, getStatus, projectLinks, type Currency, type Project, type Resource } from './model'
+import { currencies, defaultCurrency, getStatus, kindLabels, projectLinks, resourceKinds, type Currency, type Project, type Resource } from './model'
 
 function inline(value: string) {
   // Keep workspace text on one line and prevent it changing Markdown structure.
@@ -33,6 +33,33 @@ export function formatHandoff(project: Project, resources: Resource[], today: st
   })
   lines.push(...(links.length ? links : [t('No linked resources')]), '')
   return lines.join('\n')
+}
+
+function readmeDetail(resource: Resource, t: Translator) {
+  switch (resource.kind) {
+    case 'project': return resource.stack
+    case 'database': return `${displayChoice(resource.engine, t)} · ${t(resource.environment)}`
+    case 'service': return `${t(resource.serviceType)} · ${t(resource.environment)}`
+    case 'subscription': return resource.provider
+    case 'domain': return ''
+  }
+}
+
+/**
+ * A README section with a Mermaid diagram, which GitHub draws in the reader's
+ * own light or dark mode, and a table of the resources in it. A README is
+ * usually public, so costs, dates, statuses, URLs and notes are left out.
+ */
+export function formatReadmeSnippet(resources: Resource[], diagram: string, t: Translator) {
+  const rows = resourceKinds.flatMap((kind) => resources.filter((resource) => resource.kind === kind))
+    .map((resource) => `| ${inline(resource.name)} | ${t(kindLabels[resource.kind].name)} | ${inline(readmeDetail(resource, t)) || '—'} |`)
+  return [
+    `## ${t('Architecture')}`, '',
+    diagram.trimEnd(), '',
+    `| ${t('Name')} | ${t('Type')} | ${t('Details')} |`,
+    '| --- | --- | --- |',
+    ...rows, '',
+  ].join('\n')
 }
 
 const HOSTING_PROVIDER_PATTERN = new RegExp(

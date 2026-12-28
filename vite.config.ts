@@ -26,13 +26,19 @@ export default defineConfig({
         display: 'standalone',
         theme_color: '#161922',
         background_color: '#161922',
-        icons: [{ src: './mark.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }],
+        icons: [
+          { src: './icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: './icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          // The mark stays inside the safe zone, so the same image can be masked.
+          { src: './icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: './mark.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+        ],
       },
       workbox: {
         cacheId: 'stackatlas',
         // Hash routes share the precached directory index at each deployment path.
         navigateFallback: null,
-        globPatterns: ['**/*.{html,js,css,svg,woff,woff2,webmanifest}'],
+        globPatterns: ['**/*.{html,js,css,svg,png,woff,woff2,webmanifest}'],
       },
     }),
   ],

@@ -47,6 +47,8 @@ PORT=4300 npx stackatlas --no-open
 
 Run `doctor` to check your environment before starting the server. It prints the Node.js version (StackAtlas requires Node.js 22.12 or later), the local storage location, the configured host and port, and whether that port is free or in use. Local storage is your browser's IndexedDB database `stackatlas` for the `http://<host>:<port>` origin — there is no server-side data file, so reuse the same host and port or export and import a backup to move a workspace between origins.
 
+After the first visit, StackAtlas works offline and the browser can install it as an app. **Ready to use offline** appears once every file is cached. Updates replace only those cached files. Your workspace is in IndexedDB, which they do not touch.
+
 ```sh
 npx stackatlas doctor
 npx stackatlas doctor --host 127.0.0.1 --port 4300
@@ -73,15 +75,17 @@ Press `Cmd+K` on macOS or `Ctrl+K` on Windows and Linux, or select **Search**. F
 
 ### Import infrastructure locally
 
-Choose **Paste configuration** or press **Cmd/Ctrl+Shift+V** outside an editor to open the paste dialog. Paste `.env`, `package.json` or Docker Compose text and select **Preview infrastructure import**. Parsing runs locally. For `.env` only variable names are used. Choose an existing project or create one in the preview. No clipboard permission is needed, and cancelling the preview leaves the workspace unchanged.
+Choose **Paste configuration** or press **Cmd/Ctrl+Shift+V** outside an editor to open the paste dialog. Paste `.env`, `package.json`, `Dockerfile` or Docker Compose text and select **Preview infrastructure import**. Parsing runs locally. For `.env` only variable names are used. Choose an existing project or create one in the preview. No clipboard permission is needed, and cancelling the preview leaves the workspace unchanged.
 
-Choose **Import infrastructure** and select a Docker Compose YAML file or a Terraform v4 `.tfstate` file (up to 1 MiB and 100 imported resources). Review the generated project and linked resources, choose an environment, then confirm **Add to workspace**. Import appends records without replacing existing entries; cancel makes no changes. Imported statuses start as paused because this does not monitor the resources.
+Choose **Import infrastructure** and select a Docker Compose YAML file, a `Dockerfile` or a Terraform v4 `.tfstate` file (up to 1 MiB and 100 imported resources). Review the generated project and linked resources, choose an environment, then confirm **Add to workspace**. Import appends records without replacing existing entries; cancel makes no changes. Imported statuses start as paused because this does not monitor the resources.
 
-The importer reads declarations locally and does not run Compose or Terraform, resolve YAML aliases or includes, or save the source file, image names, environment variables, provider settings, outputs, or instance attributes. Keep original state files private: they may contain credentials, and declaration names are visible in the preview and in workspace exports. Terraform imports a subset of common AWS, Google Cloud and Azure databases, caches, functions and services. Edges connect the project to its generated resources; service-to-service dependencies and Terraform instance-level relationships are not imported.
+For Docker Compose, the port mappings of each service are shown in the preview and saved in its notes. A `Dockerfile` adds one container with its exposed ports, and its base images set the project stack. Host addresses and ports set through variables are left out.
+
+The importer reads declarations locally and does not run Docker, Compose or Terraform, resolve YAML aliases or includes, or save the source file, image names, environment variables, provider settings, outputs, or instance attributes. Keep original state files private: they may contain credentials, and declaration names are visible in the preview and in workspace exports. Terraform imports a subset of common AWS, Google Cloud and Azure databases, caches, functions and services. Edges connect the project to its generated resources; service-to-service dependencies and Terraform instance-level relationships are not imported.
 
 ### Localized Starter Workspace Templates
 
-Open **Load Starter Template** (or **Workspace templates**) and select **Indie SaaS** (Next.js + Postgres + Vercel), **Self-Hosted Homelab**, **Multi-Env App** (linked staging and production resources), **Self-Hosted Docker Stack**, or **IoT / Embedded Pipeline**. Each preset adds a project with a next step and linked infrastructure in one click. Templates are available in English and Brazilian Portuguese and add records alongside your existing workspace data in IndexedDB. The example costs are illustrative.
+Open **Load Starter Template** (or **Workspace templates**) and select **Indie SaaS** (Next.js + Postgres + Vercel), **Self-Hosted Homelab**, **Multi-Env App** (linked staging and production resources), **Self-Hosted Docker Stack**, **IoT / Embedded Pipeline**, **SaaS with Payments** (Next.js + Supabase + Stripe), **LLM / RAG App**, **Portfolio + Edge Functions**, or **Background Jobs**. The list shows the number of resources, the monthly cost and the stack of each preset. **Add to workspace** adds a project with a next step and linked infrastructure in one click. Templates are available in English and Brazilian Portuguese and add records alongside your existing workspace data in IndexedDB. **Open as new workspace** starts with the template alone and asks for confirmation if the workspace already contains resources. The example costs are illustrative.
 
 Your workspace starts empty. Use **Add project** to add your own data, **Load Starter Template** to add a curated starter stack, or **Load Demo Stack** to explore three sample projects and their linked resources. The starter selector appears when the workspace or canvas is empty. Loading the demo asks for confirmation if the workspace already contains resources. **Reset** clears the workspace, and it stays empty on reload.
 
@@ -92,13 +96,15 @@ The **Topology Canvas** shows the connections between projects and their depende
 
 In the graph view, toggle **Minimap** next to **Fit view** to see all resources and the current viewport. Click a point on the map to center it or drag to pan without changing the zoom level.
 
-In **Topology Canvas**, open **Export** and choose **Export SVG** for a vector image or **Export PNG** for a 2× or 3× raster image. Set the padding and optionally use a transparent background. Choose a Mermaid direction (`flowchart LR` or `graph TD`) and select **Copy Mermaid** to copy the whole graph as a fenced Mermaid diagram for a README; it includes resource names and links, grouped by kind. Exports use the current theme and include the whole graph, regardless of pan or zoom. Export runs offline and includes node labels, visible summaries, and links, not private notes. Very large graphs can still be exported as SVG. In a source resource’s editor, use **Connection labels** to name its outgoing links (for example, HTTP, gRPC, TCP, or SQL). Labels are optional and included in the canvas and all three diagram export formats; check them for private details before sharing.
+In **Topology Canvas**, open **Export** and choose **Export SVG** for a vector image or **Export PNG** for a 2× or 3× raster image. Set the padding and optionally use a transparent background. Choose a Mermaid direction (`flowchart LR` or `graph TD`) and select **Copy Mermaid** to copy the whole graph as a fenced Mermaid diagram for a README; it includes resource names and links, grouped by kind. **Copy README snippet** copies that diagram with a table of the resources; GitHub draws it in the reader’s light or dark mode. It leaves out costs, dates, URLs, notes, and custom connection labels. Check the names before you publish it. Under **Image theme**, choose light or dark for SVG and PNG, or keep the current theme. Exports include the whole graph, regardless of pan or zoom. Export runs offline and includes node labels, visible summaries, and links, not private notes. Very large graphs can still be exported as SVG. In a source resource’s editor, use **Connection labels** to name its outgoing links (for example, HTTP, gRPC, TCP, or SQL). Labels are optional and included in the canvas and all three diagram export formats; check them for private details before sharing.
 
 Use **Pause reminders** or **Resume reminders** under **Browser reminders** after granting notification permission. The choice is saved in this browser without changing site permissions or calendar exports.
 
 In **Domains & Subscriptions**, choose USD, BRL, EUR, or GBP under **Workspace currency**. Use that currency for all domain and subscription amounts. Changing it keeps the stored numbers and updates how costs and totals are displayed.
 
 **Recurring costs by category** shows each category’s share of the workspace total, monthly equivalent, and annual cost. Each bill counts once, even if several resources share it. Hosting uses the same provider and plan name checks as the project summary. Other subscriptions linked to a database go under **Databases** and the rest under **SaaS & other**. The 14-day filter only affects the renewal lists.
+
+Open **Cost breakdown & what-if** to see every paid domain and subscription by annual cost, with the three most expensive marked. Clear a resource to preview the monthly and annual savings. Annual bills due in the next 30 days are listed separately, because they charge a whole year at once. The preview is never saved.
 
 The interface and the examples are available in **English** and **Brazilian Portuguese**. Choose **Light**, **Matte**, or **Obsidian Black**. StackAtlas remembers the language and theme locally.
 
@@ -116,7 +122,11 @@ Press **N** to add a project, **/** to search, **1–4** to switch views, and **
 
 Use **Export JSON** to back up project context, activity history, linked resources, and the workspace currency. **Import JSON** validates the backup before restoring it. The currency field is included for BRL, EUR, and GBP. USD uses the original version 1 format. Keep backups private when they contain infrastructure details.
 
+**Copy shareable link** puts a copy of the workspace in the link itself, after the `#`, so it is not sent to a server. **Show QR code** draws the same link as a QR code to open on a phone or tablet, with a PNG download. Both work offline. Anyone with the link or the code can read the workspace. A large workspace makes a dense code that some cameras cannot read, and a very large one does not fit.
+
 Before you import a plain or encrypted backup, review the project, node and link counts for each option. **Merge** keeps local-only resources and uses the entire backup record for matching IDs, including activity and links. It rejects conflicting resource types or a mix of currencies for recurring costs. **Replace** restores only the backup and clears reminder history. Cancel to leave your workspace unchanged.
+
+**Compare snapshots** shows what changed between two JSON backups, or between a backup and the current workspace. Choose or drop a file under **Before** or **After**. Resources and connections are listed as added (green), removed (red) or modified (amber), with the old and new value of each field side by side. Resources are matched by ID. The files are read in your browser and nothing is saved. Encrypted backups cannot be compared.
 
 Each browser origin holds its own workspace. Reuse the same localhost port, or export and import a backup to move between ports, the hosted app, or devices.
 

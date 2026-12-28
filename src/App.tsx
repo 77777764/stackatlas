@@ -1,10 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowDownToLine, ArrowUpRight, ArrowUpToLine, CalendarDays, Check, ClipboardPaste, ChevronDown, ChevronRight, Database, FlaskConical, FolderKanban, HardDrive, Keyboard, Languages, Link2, Network, Plus, RotateCcw, Search, SunMoon } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeftRight, ArrowUpRight, ArrowUpToLine, CalendarDays, Check, ClipboardPaste, ChevronDown, ChevronRight, Database, FlaskConical, FolderKanban, HardDrive, Keyboard, Languages, Link2, Network, Plus, QrCode, RotateCcw, Search, SunMoon } from 'lucide-react'
 import { appendWorkspaceResources, deleteResource, duplicateProject, initializeWorkspace, observeResourceChanges, readWorkspace, replaceWorkspace, restoreResourceSnapshot, reorderQueueProject, restoreBackup, saveResource, setWorkspaceCurrency } from './storage'
 import { defaultCurrency, kindLabels, localDate, makeResource, resourceKinds, type Currency, type Project, type Resource, type ResourceKind } from './model'
 import { makeDemo } from './demo'
-import { makePreset, presets } from './presets'
+import { makePreset, presets, presetSummary } from './presets'
 import { describeBackupError, EncryptedBackupError, exportWorkspace, exportWorkspaceEncrypted, readBackup, readBackupFile, type EncryptedBackup } from './files'
 import { decodeSnapshot, encodeSnapshot, SnapshotTooLargeError, snapshotFromHash, snapshotUrl, type Snapshot } from './snapshot'
 import { checkReminders } from './reminders'
@@ -17,7 +17,10 @@ import { DatabaseMap, Renewals, TopologyStats, WorkspaceOverview } from './Scree
 import { ExecutionQueue } from './ExecutionQueue'
 import { formatHandoff, formatProjectMarkdown, type ProjectMarkdownOptions } from './handoff'
 import { QuickContext } from './ProjectContext'
+import { OfflineStatus } from './OfflineStatus'
 import { ResourceDrawer } from './ResourceDrawer'
+import { CompareSnapshots } from './CompareSnapshots'
+import { SnapshotQr } from './SnapshotQr'
 import { CloseButton, KindIcon, Modal } from './ui'
 import { shortcutGuide, viewShortcuts, workspaceShortcut } from './shortcuts'
 import type { CommandAction } from './CommandPalette'
@@ -157,6 +160,8 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
   const [viewFocus, setViewFocus] = useState<{ view: 'topology' | 'projects'; id: string } | null>(null)
   const [confirmation, setConfirmation] = useState<{ title: Message; detail: Message; label: Message; replacement: WorkspaceReplacement; message: Message; destructive?: boolean; after?: () => void } | null>(null)
   const [backupPreview, setBackupPreview] = useState<{ current: Backup; backup: Backup } | null>(null)
+  const [comparing, setComparing] = useState(false)
+  const [qrLink, setQrLink] = useState<string | null>(null)
   const [snapshotPreview, setSnapshotPreview] = useState<Snapshot | null>(null)
   const [toast, setToast] = useState<{ message: Message; error?: boolean; backupError?: unknown } | null>(null)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
@@ -182,7 +187,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
   const resources = query?.workspace?.resources ?? emptyResources
   const ready = Boolean(query?.workspace && !query.error)
   const passphraseDialogOpen = encryptExport || Boolean(decrypting)
-  const canSearch = ready && !busy && !selection && !quickLog && !showTemplates && !backupPreview && !confirmation && !showShortcuts && !pasting && !infrastructurePreview && !passphraseDialogOpen
+  const canSearch = ready && !busy && !selection && !quickLog && !showTemplates && !comparing && !qrLink && !backupPreview && !confirmation && !showShortcuts && !pasting && !infrastructurePreview && !passphraseDialogOpen
   const today = localDate(new Date(now))
   const active = views[view]
 
@@ -410,6 +415,19 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
     }
   }
 
+  function openTemplate(preset: (typeof presets)[number]) {
+    if (!ready || busy) return
+    const replacement = { resources: makePreset(preset, t) }
+    setShowTemplates(false)
+    void replace(replacement, 'Template opened', () => setConfirmation({
+      title: 'Open this template as a new workspace?',
+      detail: 'This replaces all saved resources with the {count} resources of the template. Export JSON first to keep a backup.',
+      label: 'Replace workspace',
+      replacement,
+      message: 'Template opened',
+    }))
+  }
+
   async function confirmBackup(result: Backup, merge: boolean) {
     if (!backupPreview || busy) return
     setBusy(true)
@@ -537,6 +555,20 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
         message: error instanceof SnapshotTooLargeError
           ? 'This workspace is too large to share as a link. Export JSON instead.'
           : 'The browser could not copy the shareable link.',
+        error: true,
+      })
+    }
+  }
+
+  async function showQrCode() {
+    if (!ready || busy) return
+    try {
+      setQrLink(snapshotUrl(await encodeSnapshot(resources, currency)))
+    } catch (error) {
+      setToast({
+        message: error instanceof SnapshotTooLargeError
+          ? 'This workspace is too large for a QR code. Copy the shareable link or export JSON instead.'
+          : 'The QR code could not be created.',
         error: true,
       })
     }
@@ -702,12 +734,14 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
             <button className="button demo-button" type="button" disabled={!ready || busy} onClick={loadDemo}><FlaskConical size={15} />{t('Load Demo Stack')}</button>
             <button className="button" type="button" disabled={!ready || busy} onClick={() => { exportWorkspace(resources, currency); setToast({ message: 'Workspace exported' }) }}><ArrowDownToLine size={15} />{t('Export JSON')}</button>
             <button className="button" type="button" disabled={!ready || busy} onClick={() => void copyShareableLink()}><Link2 size={15} />{t('Copy shareable link')}</button>
+            <button className="button" type="button" disabled={!ready || busy} onClick={() => void showQrCode()}><QrCode size={15} />{t('Show QR code')}</button>
             <button className="button" type="button" disabled={!ready || busy} onClick={() => { setEncryptExport(true); setPassphrase(''); setPassphraseConfirm(''); setPassphraseError(null) }}>{t('Export encrypted JSON')}</button>
             <button className="button" type="button" disabled={!ready || busy} onClick={() => input.current?.click()}><ArrowUpToLine size={15} />{t('Import JSON')}</button>
+            <button className="button" type="button" disabled={!ready || busy} onClick={() => setComparing(true)}><ArrowLeftRight size={15} />{t('Compare snapshots')}</button>
             <input ref={input} className="hidden" type="file" accept=".json,application/json" aria-label={t('Choose JSON backup')} onChange={(event) => void importFile(event)} />
             <button className="button" type="button" disabled={!ready || busy} onClick={() => infrastructureInput.current?.click()}><ArrowUpToLine size={15} />{t('Import infrastructure')}</button>
             <button className="button" type="button" disabled={!ready || busy} onClick={() => setPasting(true)} aria-keyshortcuts="Control+Shift+V Meta+Shift+V"><ClipboardPaste size={15} />{t('Paste configuration')}</button>
-            <input ref={infrastructureInput} className="hidden" type="file" accept=".tfstate,.yaml,.yml,.json,.example" aria-label={t('Choose infrastructure file')} onChange={(event) => void importInfrastructure(event)} />
+            <input ref={infrastructureInput} className="hidden" type="file" aria-label={t('Choose infrastructure file')} onChange={(event) => void importInfrastructure(event)} />
             <button className="button reset-button" type="button" disabled={!ready || busy} onClick={() => setConfirmation({ title: 'Reset the workspace?', detail: 'This clears all resources and reminder history in this browser. Export JSON first to keep a backup.', label: 'Reset workspace', replacement: { resources: [] }, message: 'Workspace reset', destructive: true })}><RotateCcw size={14} />{t('Reset')}</button>
           </div>
         </header>
@@ -756,6 +790,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
             loadStarterTemplate={() => setShowTemplates(true)} />}
           {ready && view === 'databases' && <DatabaseMap {...screenProps} create={create} />}
         </main>
+        <OfflineStatus />
       </div>
       {selection && <ResourceDrawer key={selection.resource.kind === 'project' ? `${selection.resource.id}:${selection.resource.updatedAt ?? ''}` : selection.resource.id}
         {...selection} resources={resources} today={today} now={now} focusQueue={focusQueue} logContext={setQuickLog} focusCanvas={focusCanvas}
@@ -780,10 +815,19 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
       </Modal>}
       {showTemplates && <Modal close={() => { if (!busy) setShowTemplates(false) }} labelledBy="template-heading">
         <header><h2 id="template-heading">{t('Workspace templates')}</h2><CloseButton onClick={() => { if (!busy) setShowTemplates(false) }} /></header>
-        <p>{t('Add an example project and its dependencies without replacing your workspace. Costs are illustrative.')}</p>
-        <div className="confirm-actions template-actions">{presets.map((preset) =>
-          <button key={preset.slug} className="button" type="button" disabled={busy} onClick={() => void addTemplate(preset)}>{t(preset.label)}</button>
-        )}</div>
+        <p>{t('Add an example project to your workspace, or open it as a new workspace. Costs are illustrative.')}</p>
+        <ul className="template-list">{presets.map((preset) => {
+          const summary = presetSummary(preset, t)
+          const headingId = `template-${preset.slug}`
+          return <li key={preset.slug} aria-labelledby={headingId}>
+            <div><h3 id={headingId}>{t(preset.label)}</h3><span className="template-summary">{t('{count} resources · {amount} / month', { count: summary.count, amount: money(summary.monthly) })}</span></div>
+            <div className="tag-row">{summary.tags.map((tag) => <span className="node-tag" key={tag}>{tag}</span>)}</div>
+            <div className="confirm-actions template-actions">
+              <button className="button" type="button" aria-describedby={headingId} disabled={busy} onClick={() => void addTemplate(preset)}>{t('Add to workspace')}</button>
+              <button className="button" type="button" aria-describedby={headingId} disabled={busy} onClick={() => openTemplate(preset)}>{t('Open as new workspace')}</button>
+            </div>
+          </li>
+        })}</ul>
       </Modal>}
       {canSearch && commandPaletteOpen && <Suspense fallback={null}>
         <CommandPalette resources={resources} onClose={() => setCommandPaletteOpen(false)} onSelectQueue={focusQueue} onSelectTopology={focusCanvas} onAction={runCommand} />
@@ -798,6 +842,8 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
       {infrastructurePreview && <InfrastructurePreview preview={infrastructurePreview.data}
         projects={infrastructurePreview.pasteProjectId === undefined ? undefined : resources.filter((resource) => resource.kind === 'project')}
         initialProjectId={infrastructurePreview.pasteProjectId} busy={busy} close={() => { if (!busy) setInfrastructurePreview(null) }} add={(additions, projectId) => void appendInfrastructure(additions, projectId)} />}
+      {comparing && <CompareSnapshots current={{ resources, currency }} close={() => setComparing(false)} />}
+      {qrLink && <SnapshotQr link={qrLink} close={() => setQrLink(null)} />}
       {backupPreview && <BackupPreview {...backupPreview} busy={busy} close={() => { if (!busy) setBackupPreview(null) }} confirm={confirmBackup} />}
       {confirmation && <Modal close={() => { if (!busy) setConfirmation(null) }} labelledBy="confirm-heading">
         <header><h2 id="confirm-heading">{t(confirmation.title)}</h2><CloseButton onClick={() => { if (!busy) setConfirmation(null) }} /></header>

@@ -8,11 +8,13 @@ import { displayChoice, type Message, type Translator } from './i18n'
 import { usePreferences } from './preferences'
 import { demoText } from './demo'
 import { downloadBlob } from './files'
+import { formatReadmeSnippet } from './handoff'
 import { canExportPng, defaultExportPadding, makeTopologyMermaid, makeTopologyPng, makeTopologySvg, maxExportPadding, placeEdgeBadge, topologyConnectionPath, type DiagramRect, type MermaidDirection, type PngScale } from './topologyExport'
 import { SNAP_GRID_SIZE, autoLayout, mergePositions, snapPosition, withPositions, type LayoutDirection, type Position as LayoutPosition, type PositionMap } from './layout'
 import { dependencyFocus } from './dependencyFocus'
 
 export type GraphMode = 'graph' | 'list'
+type ExportTheme = 'light' | 'matte'
 
 type DuplicateAction = { run: (project: Project) => void; disabled: boolean }
 type ResourceNode = Node<{
@@ -30,6 +32,23 @@ function resourceSubtitle(resource: Resource, t: Translator, money: (amount: num
     case 'service': return `${t(resource.serviceType)} · ${t(resource.environment)}`
     case 'subscription': return `${resource.provider} · ${money(resource.amount)} / ${t(resource.cycle === 'Monthly' ? 'mo' : 'yr')}`
   }
+}
+
+/** Read the diagram colors of a theme, or of the current one, without switching the page. */
+function readPalette(theme?: ExportTheme): Parameters<typeof makeTopologySvg>[2] {
+  const probe = document.createElement('div')
+  probe.hidden = true
+  if (theme) probe.dataset.theme = theme
+  document.body.append(probe)
+  const css = getComputedStyle(probe)
+  const readColor = (name: string) => css.getPropertyValue(`--${name}`).trim()
+  const palette = {
+    canvas: readColor('canvas'), surface: readColor('surface'), border: readColor('strong-border'),
+    text: readColor('text'), muted: readColor('muted'),
+    kinds: Object.fromEntries(resourceKinds.map((kind) => [kind, { tone: readColor(`${kind}-tone`), edge: readColor(`${kind}-edge`) }])) as Parameters<typeof makeTopologySvg>[2]['kinds'],
+  }
+  probe.remove()
+  return palette
 }
 
 const GraphNode = memo(function GraphNode({ data }: NodeProps<ResourceNode>) {
@@ -243,6 +262,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
   const [dependencyAnchor, setDependencyAnchor] = useState<string | null>(null)
   const [exportPadding, setExportPadding] = useState(defaultExportPadding)
   const [transparent, setTransparent] = useState(false)
+  const [exportTheme, setExportTheme] = useState<ExportTheme | 'current'>('current')
   const [pngScale, setPngScale] = useState<PngScale>(2)
   const [mermaidDirection, setMermaidDirection] = useState<MermaidDirection>('LR')
   const [exportNotice, setExportNotice] = useState<Message | null>(null)
@@ -361,15 +381,15 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [mode, dependencyMode])
-  async function copyMermaid() {
+  async function copyDiagram(format: 'mermaid' | 'readme') {
     setExportError(null)
     setExportNotice(null)
-    const diagram = makeTopologyMermaid(nodes.map(({ id, data: { resource } }) => ({ id, kind: resource.kind, name: resource.name })), edges, mermaidDirection)
+    const diagram = makeTopologyMermaid(nodes.map(({ id, data: { resource } }) => ({ id, kind: resource.kind, name: resource.name })), format === 'readme' ? edges.map(({ source, target }) => ({ source, target })) : edges, mermaidDirection)
     if (!diagram) return
     try {
-      await navigator.clipboard.writeText(diagram)
+      await navigator.clipboard.writeText(format === 'readme' ? formatReadmeSnippet(nodes.map(({ data }) => data.resource), diagram, t) : diagram)
       if (exportMenu.current) exportMenu.current.open = false
-      setExportNotice('Topology diagram copied to clipboard.')
+      setExportNotice(format === 'readme' ? 'README snippet copied to clipboard.' : 'Topology diagram copied to clipboard.')
     } catch {
       setExportError('The browser could not copy the topology diagram.')
     }
@@ -379,15 +399,10 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
     setExportNotice(null)
     setExporting(true)
     try {
-      const css = getComputedStyle(document.documentElement)
-      const readColor = (name: string) => css.getPropertyValue(`--${name}`).trim()
-      const kinds = Object.fromEntries(resourceKinds.map((kind) => [kind, { tone: readColor(`${kind}-tone`), edge: readColor(`${kind}-edge`) }])) as Parameters<typeof makeTopologySvg>[2]['kinds']
+      const palette = readPalette(exportTheme === 'current' ? undefined : exportTheme)
       const graph = makeTopologySvg(selectedNodes.map(({ id, position, data: { resource, status } }) => ({
         id, ...position, kind: resource.kind, name: resource.name, subtitle: resourceSubtitle(resource, t, money), status: t(status),
-      })), edges, {
-        canvas: readColor('canvas'), surface: readColor('surface'), border: readColor('strong-border'),
-        text: readColor('text'), muted: readColor('muted'), kinds,
-      }, { padding: exportPadding, transparent })
+      })), edges, palette, { padding: exportPadding, transparent })
       if (!graph) return
       if (exportMenu.current) exportMenu.current.open = false
       const svg = new Blob([graph.svg], { type: 'image/svg+xml;charset=utf-8' })
@@ -429,6 +444,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
             <div className="export-options" role="group" aria-label={t('Diagram export options')}>
               <label className="export-field"><span>{t('Padding')}</span><input type="number" min={0} max={maxExportPadding} step={4} value={exportPadding} onChange={(event) => setExportPadding(Math.min(maxExportPadding, Math.max(0, Math.round(Number(event.target.value) || 0))))} /></label>
               <label className="checkbox-row"><input type="checkbox" checked={transparent} onChange={(event) => setTransparent(event.target.checked)} />{t('Transparent background')}</label>
+              <label className="export-field"><span>{t('Image theme')}</span><select value={exportTheme} onChange={(event) => setExportTheme(event.target.value as typeof exportTheme)}><option value="current">{t('Current theme')}</option><option value="light">{t('Light')}</option><option value="matte">{t('Dark')}</option></select></label>
               <label className="export-field"><span>{t('PNG scale')}</span><select value={pngScale} onChange={(event) => setPngScale(Number(event.target.value) as PngScale)}><option value={2}>2×</option><option value={3}>3×</option></select></label>
               <div className="export-buttons">
                 <button type="button" className="button" disabled={exporting} onClick={() => void exportImage('svg')}>{t('Export SVG')}</button>
@@ -436,7 +452,8 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
               </div>
               <label className="export-field"><span>{t('Mermaid direction')}</span><select value={mermaidDirection} onChange={(event) => setMermaidDirection(event.target.value as MermaidDirection)}><option value="LR">flowchart LR</option><option value="TD">graph TD</option></select></label>
               <div className="export-buttons">
-                <button type="button" className="button export-wide" onClick={() => void copyMermaid()}>{t('Copy Mermaid')}</button>
+                <button type="button" className="button export-wide" onClick={() => void copyDiagram('mermaid')}>{t('Copy Mermaid')}</button>
+                <button type="button" className="button export-wide" onClick={() => void copyDiagram('readme')}>{t('Copy README snippet')}</button>
               </div>
             </div>
           </details>}

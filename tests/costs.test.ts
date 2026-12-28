@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { recurringCosts } from '../src/costs'
+import { billsByCost, recurringCosts, renewalSpikes } from '../src/costs'
 import type { Database, Domain, Subscription } from '../src/model'
 
 const domain: Domain = {
@@ -34,4 +34,34 @@ test('a hosting bundle linked to a database stays in Hosting', () => {
 test('empty workspaces and free renewals have no projected costs', () => {
   assert.equal(recurringCosts([]).annual, 0)
   assert.equal(recurringCosts([{ ...domain, annualCost: 0 }, { ...plan, amount: 0 }]).annual, 0)
+})
+
+test('ranks paid bills by annual cost, whatever the billing cycle', () => {
+  const bills = billsByCost([
+    domain, database, plan,
+    { ...plan, id: 'cloud', name: 'Cloud', cycle: 'Annual', amount: 120 },
+    { ...plan, id: 'free', name: 'Free', amount: 0 },
+  ])
+  assert.deepEqual(bills.map(({ id }) => id), ['cloud', 'plan', 'web'])
+})
+
+test('renewal spikes are annual bills due within 30 days, soonest first', () => {
+  const annual = (id: string, billsOn: string): Subscription => ({ ...plan, id, cycle: 'Annual', billsOn })
+  const spikes = renewalSpikes([
+    { ...domain, expiresOn: '2027-01-31' },
+    plan,
+    annual('today', '2027-01-01'),
+    annual('late', '2027-02-01'),
+    annual('overdue', '2026-12-31'),
+    { ...annual('free', '2027-01-05'), amount: 0 },
+  ], '2027-01-01')
+  assert.deepEqual(spikes.map(({ id }) => id), ['today', 'web'])
+})
+
+test('leaving a bill out lowers the projection without changing the resources', () => {
+  const resources = Object.freeze([domain, plan, database].map((item) => Object.freeze(item)))
+  const kept = resources.filter(({ id }) => id !== plan.id)
+  assert.equal(recurringCosts(resources).annual, 132)
+  assert.equal(recurringCosts(kept).annual, 15)
+  assert.deepEqual(resources, [domain, plan, database])
 })
