@@ -17,6 +17,7 @@ import { DatabaseMap, Renewals, TopologyStats, WorkspaceOverview } from './Scree
 import { ExecutionQueue } from './ExecutionQueue'
 import { formatHandoff, formatProjectMarkdown, type ProjectMarkdownOptions } from './handoff'
 import { QuickContext } from './ProjectContext'
+import { OfflineStatus } from './OfflineStatus'
 import { ResourceDrawer } from './ResourceDrawer'
 import { CompareSnapshots } from './CompareSnapshots'
 import { SnapshotQr } from './SnapshotQr'
@@ -776,6 +777,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
             loadStarterTemplate={() => setShowTemplates(true)} />}
           {ready && view === 'databases' && <DatabaseMap {...screenProps} create={create} />}
         </main>
+        <OfflineStatus />
       </div>
       {selection && <ResourceDrawer key={selection.resource.kind === 'project' ? `${selection.resource.id}:${selection.resource.updatedAt ?? ''}` : selection.resource.id}
         {...selection} resources={resources} today={today} now={now} focusQueue={focusQueue} logContext={setQuickLog} focusCanvas={focusCanvas}

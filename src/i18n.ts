@@ -8,6 +8,7 @@ const portuguese = {
   'Local control plane': 'Painel local de infraestrutura',
   'View on GitHub': 'Ver no GitHub',
   'Browser storage': 'Armazenamento do navegador',
+  'Ready to use offline': 'Pronto para uso offline',
   'Topology': 'Topologia',
   'Infrastructure Topology': 'Topologia da infraestrutura',
   'Map the relationships across your infrastructure.': 'Mapeie as relações entre os recursos da sua infraestrutura.',
