@@ -4,15 +4,17 @@ import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const cli = fileURLToPath(new URL('../bin/cli.js', import.meta.url))
 const distIndex = fileURLToPath(new URL('../dist/index.html', import.meta.url))
 
-function runCli(args, env = {}) {
+function runCli(args, env = {}, cwd) {
   return new Promise((resolveRun, rejectRun) => {
     const child = spawn(process.execPath, [cli, ...args], {
+      cwd,
       env: { ...process.env, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -134,14 +136,16 @@ test('help documents doctor, --no-open, --port, --host, and the PORT environment
   assert.match(stdout, /PORT environment variable/)
 })
 
-test('--print-path prints only the resolved bundled app path and exits', async () => {
-  const expected = await expectedBundledAppPath()
+test('--print-path prints only the caller working directory and exits', async () => {
+  const elsewhere = await realpath(tmpdir())
   for (const args of [['--print-path'], ['doctor', '--print-path']]) {
-    const { code, stdout, stderr } = await runCli(args)
-    assert.equal(code, 0, stderr)
-    assert.equal(stderr, '')
-    assert.equal(stdout.trim(), expected)
-    assert.equal(stdout.trim().split('\n').length, 1)
+    for (const cwd of [process.cwd(), elsewhere]) {
+      const { code, stdout, stderr } = await runCli(args, {}, cwd)
+      assert.equal(code, 0, stderr)
+      assert.equal(stderr, '')
+      assert.equal(stdout.trim(), cwd)
+      assert.equal(stdout.trim().split('\n').length, 1)
+    }
   }
 })
 
@@ -182,6 +186,13 @@ test('--export-json prints parseable local state JSON without starting the serve
   const envInfo = JSON.parse(fromEnv.stdout)
   assert.equal(envInfo.port, port)
   assert.equal(envInfo.portSource, 'PORT')
+
+  const elsewhere = await realpath(tmpdir())
+  const fromElsewhere = await runCli(['--export-json', '--port', String(port)], {}, elsewhere)
+  assert.equal(fromElsewhere.code, 0, fromElsewhere.stderr)
+  const elsewhereInfo = JSON.parse(fromElsewhere.stdout)
+  assert.equal(elsewhereInfo.cwd, elsewhere)
+  assert.equal(elsewhereInfo.bundledAppPath, expectedPath)
 })
 
 test('--export-json and --print-path conflict and still validate --port, --host, and commands', async () => {

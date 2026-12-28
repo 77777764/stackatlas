@@ -55,11 +55,11 @@ npx stackatlas doctor --host 127.0.0.1 --port 4300
 PORT=4300 npx stackatlas doctor
 ```
 
-Use `--print-path` to print only the resolved bundled app path and exit, without starting the server. Capture it in a script when you need to locate the installed app files:
+Use `--print-path` to print only the working directory you invoked the CLI from and exit, without starting the server. Capture it in a script when you need to anchor backup files to the caller's directory:
 
 ```sh
-APP_PATH="$(npx stackatlas --print-path)"
-ls "$APP_PATH"
+WORKSPACE="$(npx stackatlas --print-path)"
+ls "$WORKSPACE"
 ```
 
 Use `--export-json` to print local state and diagnostics as JSON and exit, with or without `doctor`. It reports the Node.js version, working directory, bundled app path and build status, host and port (and where each came from), port status, URL, and the browser IndexedDB location for that origin. Pipe it to a file or a JSON tool in backup and diagnostics scripts:
