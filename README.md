@@ -120,6 +120,8 @@ Press **N** to add a project, **/** to search, **1–4** to switch views, and **
 
 Use **Export JSON** to back up project context, activity history, linked resources, and the workspace currency. **Import JSON** validates the backup before restoring it. The currency field is included for BRL, EUR, and GBP. USD uses the original version 1 format. Keep backups private when they contain infrastructure details.
 
+**Copy shareable link** puts a copy of the workspace in the link itself, after the `#`, so it is not sent to a server. **Show QR code** draws the same link as a QR code to open on a phone or tablet, with a PNG download. Both work offline. Anyone with the link or the code can read the workspace. A large workspace makes a dense code that some cameras cannot read, and a very large one does not fit.
+
 Before you import a plain or encrypted backup, review the project, node and link counts for each option. **Merge** keeps local-only resources and uses the entire backup record for matching IDs, including activity and links. It rejects conflicting resource types or a mix of currencies for recurring costs. **Replace** restores only the backup and clears reminder history. Cancel to leave your workspace unchanged.
 
 **Compare snapshots** shows what changed between two JSON backups, or between a backup and the current workspace. Choose or drop a file under **Before** or **After**. Resources and connections are listed as added (green), removed (red) or modified (amber), with the old and new value of each field side by side. Resources are matched by ID. The files are read in your browser and nothing is saved. Encrypted backups cannot be compared.
