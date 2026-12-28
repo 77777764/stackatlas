@@ -16,6 +16,7 @@ test('starter presets keep the curated templates alongside the new examples', ()
     'SaaS with Payments',
     'LLM / RAG App',
     'Portfolio + Edge Functions',
+    'Background Jobs',
   ])
   const indie = presets.find((p) => p.label === 'Indie SaaS')
   assert.ok(indie)

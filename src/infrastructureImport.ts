@@ -82,9 +82,13 @@ export function parseTerraformState(text: string): NodeSpec[] {
 
 /** Format a port as `published:target`, without host addresses. Ports set through variables are left out. */
 function portLabel(target: string, published = '', protocol = ''): string | undefined {
-  const port = /^\d{1,5}(?:-\d{1,5})?$/
-  if (!port.test(target)) return undefined
-  return (port.test(published) ? `${published}:` : '') + target + (/^(?:udp|sctp)$/i.test(protocol) ? `/${protocol.toLowerCase()}` : '')
+  const valid = (value: string) => {
+    if (!/^\d{1,5}(?:-\d{1,5})?$/.test(value)) return false
+    const [first, last = first] = value.split('-').map(Number)
+    return first > 0 && first <= last && last <= 65535
+  }
+  if (!valid(target) || !/^(?:tcp|udp|sctp)?$/i.test(protocol)) return undefined
+  return (valid(published) ? `${published}:` : '') + target + (/^(?:udp|sctp)$/i.test(protocol) ? `/${protocol.toLowerCase()}` : '')
 }
 
 /** Read `[[host:]published:]target[/protocol]`. */
@@ -332,7 +336,12 @@ export function parseDockerfile(text: string): Detected {
       const label = stackImages.get(last.image)
       if (label) labels.push(label)
     } else if (/^EXPOSE$/i.test(keyword)) {
-      last?.ports.push(...words.map(shortPort))
+      if (!last) continue
+      for (const word of words) {
+        if (last.ports.length >= portLimit) break
+        const port = shortPort(word)
+        if (port && !last.ports.includes(port)) last.ports.push(port)
+      }
     }
   }
   if (!last) throw new InfrastructureImportError('format')
@@ -357,10 +366,10 @@ export async function readInfrastructureFile(file: File) {
   if (filename.endsWith('.tfstate')) {
     return { stack: 'Terraform', nodes: parseTerraformState(await file.text()), projectName: undefined } as const
   }
+  if (/^(?:dockerfile|containerfile)(?:\..+)?$|\.dockerfile$/.test(filename)) return { ...parseDockerfile(await file.text()), projectName: undefined }
   if (/\.ya?ml$/.test(filename)) {
     return { stack: 'Docker Compose', nodes: await parseCompose(await file.text()), projectName: undefined } as const
   }
-  if (/^(?:dockerfile|containerfile)(?:\..+)?$|\.dockerfile$/.test(filename)) return { ...parseDockerfile(await file.text()), projectName: undefined }
   if (filename === 'package.json') return parsePackageJson(await file.text())
   if (filename === '.env.example' || filename === '.env.sample' || filename === 'env.example') {
     return parseEnvExample(await file.text())

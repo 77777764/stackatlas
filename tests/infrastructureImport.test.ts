@@ -285,6 +285,7 @@ test('Dockerfile detection reads base images and exposed ports only', () => {
   assert.deepEqual(parseDockerfile('# escape=`\r\nFROM registry.example:5000/node:1\r\nRUN dir C:\\\r\nEXPOSE `\r\n  80\r\n'), {
     stack: 'Docker', nodes: [{ kind: 'service', name: 'Docker container', serviceType: 'API', ports: ['80'] }],
   })
+  assert.deepEqual(parseDockerfile('FROM nginx\nEXPOSE 0 65536 123/surprise 100-99 8080').nodes[0].ports, ['8080'])
   assert.throws(() => parseDockerfile('RUN true'), { code: 'format' })
   assert.throws(() => parseDockerfile('FROM'), { code: 'syntax' })
   assert.throws(() => parseDockerfile('#'.repeat(infrastructureFileLimit + 1)), { code: 'file-size' })
@@ -292,7 +293,7 @@ test('Dockerfile detection reads base images and exposed ports only', () => {
 
 test('Dockerfiles are recognized by file name and when pasted', async () => {
   const text = '# app\nFROM golang:1.24\nEXPOSE 8080\n'
-  for (const name of ['Dockerfile', 'Dockerfile.dev', 'api.Dockerfile', 'Containerfile']) {
+  for (const name of ['Dockerfile', 'Dockerfile.dev', 'Dockerfile.yaml', 'api.Dockerfile', 'Containerfile']) {
     assert.equal((await readInfrastructureFile(new File([text], name))).stack, 'Go', name)
   }
   await assert.rejects(() => readInfrastructureFile(new File([text], 'dockerfile-notes')), { code: 'format' })

@@ -26,5 +26,5 @@ test('warns about dense codes and refuses links that do not fit', () => {
 
 test('recognizes links that other devices cannot open', () => {
   for (const link of ['http://localhost:4173/#snapshot=1z', 'http://127.0.0.1:5173/', 'http://[::1]:8080/']) assert.equal(isLocalLink(link), true)
-  for (const link of ['https://stackatlas.me/#snapshot=1z', 'http://192.168.1.20:4173/']) assert.equal(isLocalLink(link), false)
+  for (const link of ['https://stackatlas.me/#snapshot=1z', 'http://192.168.1.20:4173/', 'https://127.example.com/']) assert.equal(isLocalLink(link), false)
 })

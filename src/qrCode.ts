@@ -52,5 +52,5 @@ export async function qrCodePng({ size, path }: Pick<QrCode, 'size' | 'path'>) {
 /** Whether a link only opens on the computer that made it, so a phone cannot follow it. */
 export function isLocalLink(link: string) {
   const { hostname } = new URL(link)
-  return hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '[::1]' || hostname.startsWith('127.')
+  return hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(hostname)
 }

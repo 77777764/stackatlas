@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeftRight, ArrowRight } from 'lucide-react'
 import type { Backup } from './backupDiff'
 import { describeBackupError, EncryptedBackupError, readBackup } from './files'
@@ -9,6 +9,7 @@ import { CloseButton, KindIcon, Modal } from './ui'
 import { compareWorkspaces, type Connection } from './workspaceDiff'
 
 type Side = { name: string; backup: Backup } | null
+type Position = 'before' | 'after'
 type Tone = 'added' | 'removed' | 'modified'
 
 const fieldLabels: Record<string, Message> = {
@@ -25,6 +26,8 @@ export function CompareSnapshots({ current, close }: { current: Backup; close: (
   // An empty side stands for the saved workspace.
   const [before, setBefore] = useState<Side>(null)
   const [after, setAfter] = useState<Side>(null)
+  const requests = useRef({ before: 0, after: 0 })
+  const [loading, setLoading] = useState({ before: false, after: false })
   const [error, setError] = useState<{ name: string; cause: unknown } | null>(null)
   const left = before?.backup ?? current, right = after?.backup ?? current
   const diff = useMemo(() => before || after ? compareWorkspaces(left, right) : null, [before, after, left, right])
@@ -40,20 +43,38 @@ export function CompareSnapshots({ current, close }: { current: Backup; close: (
     }
   }, [])
 
-  async function choose(file: File | undefined, set: (side: Side) => void) {
+  async function choose(file: File | undefined, position: Position) {
     if (!file) return
+    const request = ++requests.current[position]
+    const set = position === 'before' ? setBefore : setAfter
+    setLoading((current) => ({ ...current, [position]: true }))
+    setError(null)
     try {
       const backup = await readBackup(file)
-      set({ name: file.name, backup })
-      setError(null)
+      if (request === requests.current[position]) set({ name: file.name, backup })
     } catch (cause) {
-      setError({ name: file.name, cause })
+      if (request === requests.current[position]) setError({ name: file.name, cause })
+    } finally {
+      if (request === requests.current[position]) setLoading((current) => ({ ...current, [position]: false }))
     }
+  }
+
+  function clear(position: Position) {
+    requests.current[position]++
+    setLoading((current) => ({ ...current, [position]: false }))
+    setError(null)
+    if (position === 'before') setBefore(null)
+    else setAfter(null)
   }
 
   const show = (field: string, value: unknown, currency: Currency) => {
     if (value === undefined || value === '') return '—'
-    if (Array.isArray(value)) return t('{count} entries', { count: value.length })
+    if (field === 'activity' && Array.isArray(value)) {
+      const activity = value as NonNullable<Extract<Resource, { kind: 'project' }>['activity']>
+      return activity.length ? <ul>{activity.map(({ at, summary, completedStep }, index) =>
+        <li key={index}><time dateTime={at}>{date(at.slice(0, 10))}</time>{' · '}{summary}{completedStep && <div>{completedStep}</div>}</li>
+      )}</ul> : '—'
+    }
     if (typeof value === 'boolean') return t(value ? 'On' : 'Off')
     if (typeof value === 'number') return new Intl.NumberFormat(language === 'pt-BR' ? 'pt-BR' : 'en-US', { style: 'currency', currency }).format(value)
     const text = String(value)
@@ -66,9 +87,9 @@ export function CompareSnapshots({ current, close }: { current: Backup; close: (
       <header><h2 id="compare-heading">{t('Compare snapshots')}</h2><CloseButton onClick={close} /></header>
       <p>{t('Choose or drop JSON backups. They are read in this browser only, and your workspace stays as it is.')}</p>
       <div className="compare-sides">
-        <Slot title={t('Before')} side={before} choose={(file) => void choose(file, setBefore)} clear={() => setBefore(null)} />
-        <button type="button" className="icon-button" title={t('Swap sides')} aria-label={t('Swap sides')} disabled={!diff} onClick={() => { setBefore(after); setAfter(before) }}><ArrowLeftRight size={17} /></button>
-        <Slot title={t('After')} side={after} choose={(file) => void choose(file, setAfter)} clear={() => setAfter(null)} />
+        <Slot title={t('Before')} side={before} choose={(file) => void choose(file, 'before')} clear={() => clear('before')} />
+        <button type="button" className="icon-button" title={t('Swap sides')} aria-label={t('Swap sides')} disabled={!diff || loading.before || loading.after} onClick={() => { setBefore(after); setAfter(before) }}><ArrowLeftRight size={17} /></button>
+        <Slot title={t('After')} side={after} choose={(file) => void choose(file, 'after')} clear={() => clear('after')} />
       </div>
       {error && <p className="notice" role="alert">{t('Could not read {name}.', { name: error.name })} {error.cause instanceof EncryptedBackupError
         ? t('Encrypted backups cannot be compared. Use a plain JSON export.') : describeBackupError(error.cause, t)}</p>}

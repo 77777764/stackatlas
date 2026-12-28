@@ -384,7 +384,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
   async function copyDiagram(format: 'mermaid' | 'readme') {
     setExportError(null)
     setExportNotice(null)
-    const diagram = makeTopologyMermaid(nodes.map(({ id, data: { resource } }) => ({ id, kind: resource.kind, name: resource.name })), edges, mermaidDirection)
+    const diagram = makeTopologyMermaid(nodes.map(({ id, data: { resource } }) => ({ id, kind: resource.kind, name: resource.name })), format === 'readme' ? edges.map(({ source, target }) => ({ source, target })) : edges, mermaidDirection)
     if (!diagram) return
     try {
       await navigator.clipboard.writeText(format === 'readme' ? formatReadmeSnippet(nodes.map(({ data }) => data.resource), diagram, t) : diagram)
