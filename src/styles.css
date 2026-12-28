@@ -9,7 +9,7 @@
 }
 
 /* Matte is the default, with separate palettes for light and deep black. */
-:root {
+:root, [data-theme="matte"] {
   color-scheme: dark;
   color: var(--text);
   font: 14px "Inter Variable", system-ui, sans-serif;
@@ -55,7 +55,7 @@
   --accent-tint: color-mix(in srgb, var(--accent) 11%, var(--surface));
   --accent-border: color-mix(in srgb, var(--accent) 33%, var(--border));
 }
-:root[data-theme="light"] {
+[data-theme="light"] {
   color-scheme: light;
   --background: #f8fafc;
   --sidebar: #ffffff;
@@ -93,7 +93,7 @@
   --shadow: #25395017;
   --overlay: #17233759;
 }
-:root[data-theme="black"] {
+[data-theme="black"] {
   --background: #07080b;
   --sidebar: #0a0c12;
   --surface: #0e1117;
