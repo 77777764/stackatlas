@@ -1,5 +1,6 @@
+import { isHostingSubscription } from './handoff'
 import { displayError, type Language, type Translator } from './i18n'
-import { defaultCurrency, exportSchema, localDate, renewalDate, stripEmptyEndpoint, type Currency, type Renewal, type Resource } from './model'
+import { defaultCurrency, exportSchema, isRenewal, localDate, renewalDate, stripEmptyEndpoint, type Currency, type Project, type Renewal, type Resource } from './model'
 
 function download(content: string, name: string, type: string) {
   downloadBlob(new Blob([content], { type }), name)
@@ -237,4 +238,64 @@ export function exportReminder(resource: Renewal, t: Translator, language: Langu
 export function exportAllRenewals(resources: Renewal[], t: Translator, language: Language) {
   if (!resources.length) return
   download(renewalCalendar(resources, t, language), 'stackatlas-renewals.ics', 'text/calendar;charset=utf-8')
+}
+
+export function escapeCsvCell(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) return ''
+  const raw = String(value)
+  if (!raw) return ''
+  const safe = typeof value === 'string' && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
+}
+
+export function renewalsCsv(resources: readonly Resource[], currency: Currency): string {
+  const projects = resources.filter((resource): resource is Project => resource.kind === 'project')
+  const projectsById = new Map(projects.map((project) => [project.id, project]))
+  const databasesById = new Map(resources.filter((resource) => resource.kind === 'database').map((db) => [db.id, db]))
+  const servicesById = new Map(resources.filter((resource) => resource.kind === 'service').map((svc) => [svc.id, svc]))
+  const databasePlans = new Set(resources.flatMap((resource) => resource.kind === 'database' ? resource.subscriptionIds : []))
+
+  const linkedProjects = (item: Renewal): string => {
+    if (item.kind === 'domain') {
+      return item.projectId ? (projectsById.get(item.projectId)?.name ?? '') : ''
+    }
+    return projects
+      .filter((project) =>
+        project.subscriptionIds.includes(item.id)
+        || project.databaseIds.some((id) => databasesById.get(id)?.subscriptionIds.includes(item.id))
+        || (project.serviceIds ?? []).some((id) => servicesById.get(id)?.subscriptionIds.includes(item.id)),
+      )
+      .map((project) => project.name)
+      .join(', ')
+  }
+
+  const categoryOf = (item: Renewal): string => {
+    if (item.kind === 'domain') return 'Domain'
+    if (isHostingSubscription(item)) return 'Hosting'
+    if (databasePlans.has(item.id)) return 'Database'
+    return 'Subscription'
+  }
+
+  const entries = resources
+    .filter(isRenewal)
+    .sort((a, b) => renewalDate(a).localeCompare(renewalDate(b)) || a.name.localeCompare(b.name))
+
+  const header = ['name', 'category', 'provider', 'billing_cycle', 'amount', 'currency', 'next_renewal', 'project']
+  const rows = entries.map((item) => [
+    item.name,
+    categoryOf(item),
+    item.kind === 'domain' ? item.registrar : item.provider,
+    item.kind === 'domain' ? 'Annual' : item.cycle,
+    item.kind === 'domain' ? item.annualCost : item.amount,
+    currency,
+    renewalDate(item),
+    linkedProjects(item),
+  ].map(escapeCsvCell).join(','))
+
+  return [header.join(','), ...rows].join('\r\n')
+}
+
+export function exportRenewalsCsv(resources: readonly Resource[], currency: Currency) {
+  if (!resources.some(isRenewal)) return
+  download(renewalsCsv(resources, currency), `stackatlas-renewals-${localDate()}.csv`, 'text/csv;charset=utf-8')
 }
