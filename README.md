@@ -102,6 +102,10 @@ Use **Pause reminders** or **Resume reminders** under **Browser reminders** afte
 
 In **Domains & Subscriptions**, choose USD, BRL, EUR, or GBP under **Workspace currency**. Use that currency for all domain and subscription amounts. Changing it keeps the stored numbers and updates how costs and totals are displayed.
 
+Choose a **Renewal window** of 30, 60, or 90 days. Expand the alert to inspect upcoming charges in date order, including today and the last day of the window. Each domain or plan appears once at its next saved renewal date, even if the 14-day table filter is on.
+
+Set an optional **Monthly budget** and choose **Save** to compare it with the monthly equivalent of all recurring costs. The meter shows the amount remaining or over budget. **Remove budget** clears the cap. The cap stays in this browser's IndexedDB, follows the workspace currency without conversion, and stays out of exports and shared links. Merging a backup preserves the cap. Replacing the workspace clears it.
+
 **Recurring costs by category** shows each category’s share of the workspace total, monthly equivalent, and annual cost. Each bill counts once, even if several resources share it. Hosting uses the same provider and plan name checks as the project summary. Other subscriptions linked to a database go under **Databases** and the rest under **SaaS & other**. The 14-day filter only affects the renewal lists.
 
 Open **Cost breakdown & what-if** to see every paid domain and subscription by annual cost, with the three most expensive marked. Clear a resource to preview the monthly and annual savings. Annual bills due in the next 30 days are listed separately, because they charge a whole year at once. The preview is never saved.

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { billsByCost, recurringCosts, renewalSpikes } from '../src/costs'
-import type { Database, Domain, Subscription } from '../src/model'
+import { billsByCost, monthlyBudget, recurringCosts, renewalSpikes, renewalsWithin } from '../src/costs'
+import { budgetCapSchema, type Database, type Domain, type Subscription } from '../src/model'
 
 const domain: Domain = {
   kind: 'domain', id: 'web', name: 'example.org', notes: '', registrar: 'Example',
@@ -64,4 +64,43 @@ test('leaving a bill out lowers the projection without changing the resources', 
   assert.equal(recurringCosts(resources).annual, 132)
   assert.equal(recurringCosts(kept).annual, 15)
   assert.deepEqual(resources, [domain, plan, database])
+})
+
+test('renewal windows include today and the last day, excluding overdue and later dates', () => {
+  const today = '2027-01-01'
+  const bills = [
+    { ...domain, id: 'late', expiresOn: '2027-04-02' },
+    { ...plan, id: 'overdue', billsOn: '2026-12-31' },
+    { ...domain, id: '90', expiresOn: '2027-04-01' },
+    { ...plan, id: '60', billsOn: '2027-03-02', cycle: 'Annual' as const },
+    { ...domain, id: '30', expiresOn: '2027-01-31' },
+    plan,
+  ]
+  assert.deepEqual(renewalsWithin(bills, today, 30).map(item => item.id), ['plan', '30'])
+  assert.deepEqual(renewalsWithin(bills, today, 60).map(item => item.id), ['plan', '30', '60'])
+  assert.deepEqual(renewalsWithin(bills, today, 90).map(item => item.id), ['plan', '30', '60', '90'])
+  assert.equal(bills[0].id, 'late')
+})
+
+test('compares the monthly equivalent to the cap at currency precision', () => {
+  const annual = recurringCosts([plan, domain, database]).annual
+  assert.deepEqual(monthlyBudget(annual, 20), { spent: 11, remaining: 9, percent: 55 })
+  assert.deepEqual(monthlyBudget(annual, 10), { spent: 11, remaining: -1, percent: 100 })
+  assert.deepEqual(monthlyBudget(100, 8.33), { spent: 8.33, remaining: 0, percent: 100 })
+  assert.deepEqual(monthlyBudget(0, 1), { spent: 0, remaining: 1, percent: 0 })
+})
+
+test('missing, invalid or zero caps have no budget indicator', () => {
+  for (const cap of [undefined, 0, -5, NaN, Infinity, 0.001]) {
+    assert.equal(monthlyBudget(120, cap), undefined)
+  }
+})
+
+test('only positive caps in whole cents or an unset preference can be saved', () => {
+  for (const value of [undefined, 0.01, 10.05, 999_999_999]) {
+    assert.equal(budgetCapSchema.parse(value), value)
+  }
+  for (const value of [0, -1, 1.123, Number.NaN, Infinity, 1_000_000_000, '25']) {
+    assert.equal(budgetCapSchema.safeParse(value).success, false)
+  }
 })

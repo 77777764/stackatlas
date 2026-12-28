@@ -40,3 +40,19 @@ export function recurringCosts(resources: readonly Resource[]) {
 
   return { ...costs, annual: costs.domains + costs.databases + costs.hosting + costs.other }
 }
+
+/** The next recorded charge for each renewal, including both ends of the window. */
+export function renewalsWithin(entries: readonly Renewal[], today: string, days: number) {
+  return entries.filter(item => {
+    const left = daysUntil(renewalDate(item), today)
+    return left >= 0 && left <= days
+  }).sort((a, b) => renewalDate(a).localeCompare(renewalDate(b)))
+}
+
+/** Compare in cents so a fraction of a cent cannot trigger an over-budget alert. */
+export function monthlyBudget(annual: number, cap?: number) {
+  if (cap === undefined || !Number.isFinite(cap) || cap < 0.01) return
+  const limit = Math.round(cap * 100)
+  const spent = Math.round(annual * 100 / 12)
+  return { spent: spent / 100, remaining: (limit - spent) / 100, percent: Math.min(100, spent * 100 / limit) }
+}
