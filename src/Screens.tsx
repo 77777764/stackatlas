@@ -3,6 +3,7 @@ import { ArrowRight, Bell, CalendarDays, CircleDollarSign, Clock3, Database, Lay
 import { byRecentActivity, currencies, daysUntil, getStatus, isRenewal, kindLabels, renewalDate, type Currency, type Renewal, type Resource, type ResourceKind } from './model'
 import { exportAllRenewals, exportReminder } from './files'
 import { recurringCosts } from './costs'
+import { RenewalOutlook } from './RenewalOutlook'
 import { CostWhatIf } from './CostWhatIf'
 import { demoText } from './demo'
 import { displayChoice, renewalTiming } from './i18n'
@@ -77,13 +78,15 @@ export function WorkspaceOverview({ resources, today, inspect }: ScreenProps) {
   )
 }
 
-export function Renewals({ resources, today, inspect, create, notifications, enableNotifications, remindersEnabled, toggleReminders, changeCurrency, currencyDisabled, filterExpiring, clearExpiringFilter }: ScreenProps & {
+export function Renewals({ resources, today, inspect, create, notifications, enableNotifications, remindersEnabled, toggleReminders, changeCurrency, monthlyCap, changeMonthlyCap, currencyDisabled, filterExpiring, clearExpiringFilter }: ScreenProps & {
   create: (kind: ResourceKind) => void
   notifications: NotificationPermission | 'unsupported'
   enableNotifications: () => void
   remindersEnabled: boolean
   toggleReminders: () => void
   changeCurrency: (currency: Currency) => void
+  monthlyCap?: number
+  changeMonthlyCap: (cap?: number) => void
   currencyDisabled: boolean
   filterExpiring: boolean
   clearExpiringFilter: () => void
@@ -121,6 +124,8 @@ export function Renewals({ resources, today, inspect, create, notifications, ena
         <div className="panel compact-stat"><span className="stat-symbol"><CalendarDays size={19} /></span><div><span>{t('Annual total')}</span><strong className="mono">{money(costs.annual)}</strong></div></div>
         <div className="panel compact-stat"><span className="stat-symbol amber"><Clock3 size={19} /></span><div><span>{t('Due in 14 days or overdue')}</span><strong className="mono">{due.length}</strong></div></div>
       </div>
+      <RenewalOutlook entries={allEntries} today={today} inspect={inspect} annual={costs.annual}
+        cap={monthlyCap} save={changeMonthlyCap} disabled={currencyDisabled} />
       {costs.annual > 0 && <>
         <CostBreakdown costs={costs} />
         <button type="button" className="button what-if-toggle" aria-expanded={showWhatIf} aria-controls={showWhatIf ? 'cost-what-if' : undefined} onClick={() => setShowWhatIf(!showWhatIf)}>

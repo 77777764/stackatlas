@@ -9,6 +9,7 @@ const shortText = z.string().trim().max(shortTextLimit)
 export const contextLimit = 3000
 const notesSchema = z.string().trim().max(contextLimit)
 const moneySchema = z.number().min(0).max(999_999_999)
+export const budgetCapSchema = moneySchema.min(0.01).multipleOf(0.01).optional()
 const dateSchema = z.iso.date()
 
 export const projectStatuses = ['Synced', 'In progress', 'Paused', 'Critical'] as const
