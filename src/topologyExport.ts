@@ -114,7 +114,7 @@ export const exportPixelLimit = 16_000_000
 export const exportDimensionLimit = 8192
 const textEntities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }
 
-function escapeXml(text: string) {
+export function escapeXml(text: string) {
   return text.replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '')
     .replace(/[&<>"']/g, (char) => textEntities[char])
 }
