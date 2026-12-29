@@ -415,13 +415,19 @@ export function parseDrizzleSchema(text: string): Detected {
 export function parseSqlAlchemyModels(text: string): Detected {
   checkSize(text)
   const models = withoutComments(text, /(?:"""[^]*?"""|'''[^]*?''')|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|#.*/g)
-  if (!/^[ \t]*(?:from|import)\s+(?:\w+_)?sqlalchemy\b/m.test(models)) throw new InfrastructureImportError('format')
+  const sqlModel = /^[ \t]*from\s+sqlmodel\s+import\s+[^\n#]*\bSQLModel\b/m.test(models)
+  if (!sqlModel && !/^[ \t]*(?:from|import)\s+(?:\w+_)?sqlalchemy\b/m.test(models)) throw new InfrastructureImportError('format')
   const dialects = [...models.matchAll(/\bsqlalchemy\.dialects\.(\w+)|\bsqlalchemy\.dialects\s+import\s+(\w+)|["'](\w+)(?:\+\w+)?:\/\//g)].map((match) => match[1] ?? match[2] ?? match[3])
   const flaskBases = new Set(['db.Model'])
   const tables = models.split(/^(?=class\s)/m).flatMap((block) => {
     const names = [...block.matchAll(/\b__tablename__\s*(?::[^=\n]{1,200})?=\s*(["'])(.+?)\1|\bTable\s*\(\s*(["'])(.+?)\3/g)].map((match) => match[2] ?? match[4])
     const [, model, parents = ''] = /^class\s+(\w+)\s*\(([^)]*)\)/.exec(block) ?? []
-    if (!model || /\b__tablename__\b/.test(block) || !parents.split(',').some((parent) => flaskBases.has(parent.trim()))) return names
+    if (!model || /\b__tablename__\b/.test(block)) return names
+    const bases = parents.split(',').map((parent) => parent.trim())
+    if (sqlModel && bases.includes('SQLModel') && bases.some((part) => /^table\s*=\s*True$/.test(part))) {
+      return [model.toLowerCase(), ...names]
+    }
+    if (!bases.some((parent) => flaskBases.has(parent))) return names
     if (/^\s+__abstract__\s*=\s*True\b/m.test(block)) {
       flaskBases.add(model)
       return names

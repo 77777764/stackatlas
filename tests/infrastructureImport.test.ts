@@ -362,6 +362,13 @@ export const sessions = auth.table('sessions', {})
   assert.throws(() => parseDrizzleSchema("import { pgEnum } from 'drizzle-orm/pg-core'"), { code: 'empty' })
 })
 
+test('SQLModel adds table models without treating validation models as tables', () => {
+  const schema = 'from sqlmodel import SQLModel\nclass BlogPost(SQLModel, table=True):\n    pass\nclass Payload(SQLModel):\n    pass'
+  assert.deepEqual(parseSqlAlchemyModels(schema).nodes, [
+    { kind: 'database', name: 'Database', engine: 'Other', tables: ['blogpost'] },
+  ])
+})
+
 test('SQLAlchemy models give the dialect and table names only', () => {
   const detected = parseSqlAlchemyModels(`
 """Models. __tablename__ = 'docs'"""
