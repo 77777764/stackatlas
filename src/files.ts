@@ -1,6 +1,6 @@
 import { isHostingSubscription } from './handoff'
 import { displayError, type Language, type Translator } from './i18n'
-import { defaultCurrency, exportSchema, isRenewal, localDate, reminderDays, renewalDate, renewalEvents, stripEmptyEndpoint, type Currency, type Renewal, type RenewalEvent, type Resource } from './model'
+import { defaultCurrency, exportSchema, isRenewal, localDate, reminderDays, renewalDate, renewalEvents, stripEmptyEndpoint, type Currency, type Project, type Renewal, type RenewalEvent, type Resource } from './model'
 
 function download(content: string, name: string, type: string) {
   downloadBlob(new Blob([content], { type }), name)
@@ -246,7 +246,7 @@ export function escapeCsvCell(value: string | number | null | undefined): string
   if (value === null || value === undefined) return ''
   const raw = String(value)
   if (!raw) return ''
-  const safe = typeof value === 'string' && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+  const safe = typeof value === 'string' && /^(?:[\t\r\n]|\s*[=+\-@])/.test(raw) ? `'${raw}` : raw
   return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
 }
 
@@ -294,7 +294,7 @@ export function renewalsCsv(resources: readonly Resource[], currency: Currency):
     linkedProjects(item),
   ].map(escapeCsvCell).join(','))
 
-  return [header.join(','), ...rows].join('\r\n')
+  return [header.join(','), ...rows].join('\r\n') + '\r\n'
 }
 
 export function exportRenewalsCsv(resources: readonly Resource[], currency: Currency) {

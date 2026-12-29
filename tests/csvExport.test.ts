@@ -100,7 +100,7 @@ test('renewalsCsv outputs RFC 4180 rows with categories, projects, escaping, and
 
   const resources: Resource[] = [domain, dbPlan, hostingPlan, unlinkedPlan, db, projectA, projectB]
   const csv = renewalsCsv(resources, 'EUR')
-  const lines = csv.split('\r\n')
+  const lines = csv.trimEnd().split('\r\n')
 
   assert.deepEqual(lines, [
     'name,category,provider,billing_cycle,amount,currency,next_renewal,project',
@@ -114,6 +114,6 @@ test('renewalsCsv outputs RFC 4180 rows with categories, projects, escaping, and
 test('renewalsCsv returns only the header row when there are no renewals', () => {
   assert.equal(
     renewalsCsv([], 'USD'),
-    'name,category,provider,billing_cycle,amount,currency,next_renewal,project',
+    'name,category,provider,billing_cycle,amount,currency,next_renewal,project\r\n',
   )
 })

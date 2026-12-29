@@ -19,7 +19,6 @@ const portuguese = {
   'Renewals due: {count}': 'Renovações previstas: {count}',
   'No renewals in this window.': 'Nenhuma renovação nesse período.',
   'Monthly budget ({currency})': 'Orçamento mensal ({currency})',
-  'Optional': 'Opcional',
   'Remove budget': 'Remover orçamento',
   'Monthly budget used': 'Orçamento mensal utilizado',
   '{spent} of {cap} per month': '{spent} de {cap} por mês',
