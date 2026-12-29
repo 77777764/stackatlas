@@ -42,11 +42,14 @@ const edgeLabels = optional((value) => Array.isArray(value) && value.every((entr
   targetId: id, label: (label) => text(40, 1)(label) && /^[^\u0000-\u001f\u007f]+$/.test(label.trim()),
 })))
 const common = { id, name: text(120, 1), notes: text(3000), edgeLabels }
+const hostname = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
 const shapes = {
   domain: {
     ...common,
-    name: (value) => common.name(value) && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(value),
-    registrar: text(120, 1), expiresOn: date, autoRenew: (value) => typeof value === 'boolean',
+    name: (value) => common.name(value) && hostname.test(value),
+    registrar: optional(text(120)),
+    nameservers: optional((value) => Array.isArray(value) && value.every((host) => text(253, 1)(host) && hostname.test(host.trim()))),
+    sslExpiresOn: optional(date), expiresOn: date, autoRenew: (value) => typeof value === 'boolean',
     annualCost: money, projectId: (value) => value === null || id(value),
   },
   project: {
@@ -129,6 +132,13 @@ function summarize(indexed, warnDays, currency = 'USD') {
   const warnings = []
   const today = Date.parse(new Date().toISOString().slice(0, 10))
   const formatCost = new Intl.NumberFormat('en-US', { style: 'currency', currency }).format
+  function warnExpiry(name, expiresOn) {
+    const days = (Date.parse(expiresOn) - today) / dayMs
+    if (days <= warnDays) {
+      const when = days < 0 ? `expired ${-days} day(s) ago` : `expires in ${days} day(s)`
+      warnings.push(`${name} ${when} (${expiresOn}).`)
+    }
+  }
 
   for (const resource of indexed.values()) {
     counts[resource.kind] += 1
@@ -139,11 +149,8 @@ function summarize(indexed, warnDays, currency = 'USD') {
       }
     }
     if (resource.kind === 'domain') {
-      const days = (Date.parse(resource.expiresOn) - today) / dayMs
-      if (days <= warnDays) {
-        const when = days < 0 ? `expired ${-days} day(s) ago` : `expires in ${days} day(s)`
-        warnings.push(`${resource.name} ${when} (${resource.expiresOn}).`)
-      }
+      warnExpiry(resource.name, resource.expiresOn)
+      if (resource.sslExpiresOn) warnExpiry(`SSL certificate for ${resource.name}`, resource.sslExpiresOn)
       if (resource.annualCost > 0 && resource.projectId === null) {
         warnings.push(`${resource.name} costs ${formatCost(resource.annualCost)} annually and has no linked project.`)
       }

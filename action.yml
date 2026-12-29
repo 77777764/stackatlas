@@ -1,5 +1,5 @@
 name: StackAtlas Workspace Check
-description: Validate a StackAtlas backup and flag domain renewals and unlinked infrastructure costs.
+description: Validate a StackAtlas backup and flag domain renewals, SSL expirations and unlinked infrastructure costs.
 branding:
   icon: globe
   color: blue
@@ -8,7 +8,7 @@ inputs:
     description: Path to a StackAtlas version 1 workspace JSON export.
     default: stackatlas-workspace.json
   warn-days:
-    description: Days before expiration to flag a domain.
+    description: Days before expiration to flag a domain or its SSL certificate.
     default: '30'
 runs:
   using: composite

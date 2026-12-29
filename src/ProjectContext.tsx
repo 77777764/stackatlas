@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import { Check, Clock3, Pencil, Zap } from 'lucide-react'
 import { demoText } from './demo'
+import { DomainFields, type DomainDetails } from './DomainFields'
 import { displayError } from './i18n'
 import { contextLimit, engines, localDate, makeResource, serviceTypes, type Database, type Project, type Resource } from './model'
 import { usePreferences } from './preferences'
@@ -103,8 +104,7 @@ export function QuickContext({ project, resources, close, saved }: {
   const [kind, setKind] = useState<DependencyKind | ''>('')
   const [choice, setChoice] = useState('')
   const [name, setName] = useState('')
-  const [registrar, setRegistrar] = useState('')
-  const [expiresOn, setExpiresOn] = useState('')
+  const [domain, setDomain] = useState<DomainDetails>({ expiresOn: '' })
   const [engine, setEngine] = useState<Database['engine']>('PostgreSQL')
   const [resume, setResume] = useState(false)
   const [working, setWorking] = useState(false)
@@ -125,7 +125,7 @@ export function QuickContext({ project, resources, close, saved }: {
     if (kind && choice === 'new') {
       const base = makeResource(kind === 'Domain' ? 'domain' : kind === 'Database' ? 'database' : 'service', localDate())
       if (base.kind === 'domain') {
-        change.dependency = { create: { ...base, name: name.trim().toLowerCase(), registrar, expiresOn } }
+        change.dependency = { create: { ...base, name: name.trim().toLowerCase(), ...domain } }
       } else if (base.kind === 'database') {
         change.dependency = { create: { ...base, name, engine, environment: 'Staging' } }
       } else if (base.kind === 'service' && kind !== 'Domain' && kind !== 'Database') {
@@ -165,10 +165,7 @@ export function QuickContext({ project, resources, close, saved }: {
           </select></label>}
           {kind && choice === 'new' && <>
             <label className="field"><span>{t(kind === 'Domain' ? 'Domain name' : 'Name')}</span><input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} /></label>
-            {kind === 'Domain' && <div className="field-grid">
-              <label className="field"><span>{t('Registrar')}</span><input required maxLength={120} value={registrar} onChange={(event) => setRegistrar(event.target.value)} /></label>
-              <label className="field"><span>{t('Expiration date')}</span><input required type="date" value={expiresOn} onChange={(event) => setExpiresOn(event.target.value)} /></label>
-            </div>}
+            {kind === 'Domain' && <DomainFields domain={domain} onChange={(fields) => setDomain({ ...domain, ...fields })} />}
             {kind === 'Database' && <label className="field"><span>{t('Engine')}</span><select value={engine} onChange={(event) => setEngine(event.target.value as typeof engine)}>
               {engines.map((option) => <option key={option}>{option}</option>)}
             </select></label>}

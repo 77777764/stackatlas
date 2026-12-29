@@ -32,3 +32,26 @@ test('one calendar holds both all-day renewals with the same UIDs as individual 
   assert.ok(calendar.replaceAll('\r\n ', '').includes('One\\; two\\n' + '界'.repeat(50)))
   for (const line of calendar.split('\r\n')) assert.ok(Buffer.byteLength(line) <= 75)
 })
+
+test('same-day SSL and registration reminders have distinct UIDs and alarm times', () => {
+  const tracked = { ...domain, sslExpiresOn: '2027-01-01', nameservers: ['ns.example'] }
+  const calendar = renewalCalendar([tracked], makeTranslator('en'), 'en')
+  assert.equal(new Set(calendar.match(/^UID:.+$/gm)).size, 2)
+  assert.ok(calendar.includes('UID:web-20270101@stackatlas.local'))
+  assert.ok(calendar.includes('SUMMARY:SSL expiry: example.org'))
+  assert.ok(calendar.includes('TRIGGER:-P30D'))
+  assert.ok(calendar.includes('TRIGGER:-P7D'))
+  assert.ok(!calendar.includes('ns.example'))
+})
+
+test('bulk export filters each date independently, including SSL on a past-due domain', () => {
+  const tracked = { ...domain, sslExpiresOn: '2027-03-01' }
+  const t = makeTranslator('pt-BR')
+  const calendar = renewalCalendar([tracked], t, 'pt-BR', '2027-03-01')
+  assert.ok(calendar.includes('SUMMARY:Vencimento do SSL: example.org'))
+  assert.ok(calendar.includes('DTSTART;VALUE=DATE:20270301'))
+  assert.ok(!calendar.includes('DTSTART;VALUE=DATE:20270101'))
+  const pastSsl = renewalCalendar([{ ...tracked, sslExpiresOn: '2026-12-31' }], t, 'pt-BR', '2027-01-01')
+  assert.ok(pastSsl.includes('DTSTART;VALUE=DATE:20270101'))
+  assert.ok(!pastSsl.includes('TRIGGER:-P30D'))
+})

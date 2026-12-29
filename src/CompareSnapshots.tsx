@@ -14,7 +14,8 @@ type Tone = 'added' | 'removed' | 'modified'
 
 const fieldLabels: Record<string, Message> = {
   name: 'Name', notes: 'Notes', status: 'Status', stack: 'Stack', repository: 'Repository URL', nextSteps: 'Next step',
-  pauseReason: 'Pause reason', activity: 'Activity', registrar: 'Registrar', expiresOn: 'Expiration date', autoRenew: 'Auto-renew',
+  pauseReason: 'Pause reason', activity: 'Activity', registrar: 'Registrar', expiresOn: 'Domain expiry date', autoRenew: 'Auto-renew',
+  nameservers: 'Nameservers', sslExpiresOn: 'SSL expiry date',
   annualCost: 'Annual cost', engine: 'Engine', environment: 'Environment', provider: 'Provider', cycle: 'Billing cycle',
   amount: 'Amount', billsOn: 'Next billing date', serviceType: 'Service type', url: 'Endpoint URL',
 }
@@ -77,8 +78,9 @@ export function CompareSnapshots({ current, close }: { current: Backup; close: (
     }
     if (typeof value === 'boolean') return t(value ? 'On' : 'Off')
     if (typeof value === 'number') return new Intl.NumberFormat(language === 'pt-BR' ? 'pt-BR' : 'en-US', { style: 'currency', currency }).format(value)
+    if (field === 'nameservers' && Array.isArray(value)) return value.join(', ')
     const text = String(value)
-    if (field === 'expiresOn' || field === 'billsOn') return date(text)
+    if (field === 'expiresOn' || field === 'sslExpiresOn' || field === 'billsOn') return date(text)
     return choices.has(field) ? t(text === 'Synced' ? 'Live' : text as Message) : text
   }
 

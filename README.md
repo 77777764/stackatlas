@@ -88,15 +88,17 @@ Use **Duplicate** on a project card or its Topology Canvas node to reuse its con
 
 ### Quick Search Command Palette
 
-Press `Cmd+K` on macOS or `Ctrl+K` on Windows and Linux, or select **Search**. Fuzzy search projects, domains, databases, services, subscriptions, and queued tasks by name, type, or domain. Quick actions create a project, export a JSON backup, toggle the theme, or filter renewals expiring within 14 days. Use the arrow keys and `Enter` to run an action or focus a project in the Execution Queue or center a node and open its inspector in the Topology Canvas. In Topology Canvas, use Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, or the Undo and Redo buttons to reverse up to 50 local resource changes (including connections and edits) and layout moves in chronological order. Ctrl+Y also redoes. Text editors and open dialogs keep their normal keyboard behavior. History is stored only in memory for the current tab; replacing or importing a backup clears it, and a conflicting resource update from another tab cancels the undo instead of overwriting that update.
+Press `Cmd+K` on macOS or `Ctrl+K` on Windows and Linux, or select **Search**. Fuzzy search projects, domains, databases, services, subscriptions, and queued tasks by name, type, or domain. Quick actions create a project, export a JSON backup, toggle the theme, or filter for renewals due within 14 days and SSL certificates expiring within 30 days. Use the arrow keys and `Enter` to run an action or focus a project in the Execution Queue or center a node and open its inspector in the Topology Canvas. In Topology Canvas, use Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, or the Undo and Redo buttons to reverse up to 50 local resource changes (including connections and edits) and layout moves in chronological order. Ctrl+Y also redoes. Text editors and open dialogs keep their normal keyboard behavior. History is stored only in memory for the current tab; replacing or importing a backup clears it, and a conflicting resource update from another tab cancels the undo instead of overwriting that update.
 
 ### Import infrastructure locally
 
 Choose **Paste configuration** or press **Cmd/Ctrl+Shift+V** outside an editor to open the paste dialog. Paste `.env`, `package.json`, `Dockerfile` or Docker Compose text and select **Preview infrastructure import**. Parsing runs locally. For `.env` only variable names are used. Choose an existing project or create one in the preview. No clipboard permission is needed, and cancelling the preview leaves the workspace unchanged.
 
-Choose **Import infrastructure** and select a Docker Compose YAML file, a `Dockerfile` or a Terraform v4 `.tfstate` file (up to 1 MiB and 100 imported resources). Review the generated project and linked resources, choose an environment, then confirm **Add to workspace**. Import appends records without replacing existing entries; cancel makes no changes. Imported statuses start as paused because this does not monitor the resources.
+Choose **Import infrastructure** and select a Docker Compose YAML file, a `Dockerfile`, a Terraform v4 `.tfstate` file or an ORM schema (up to 1 MiB and 100 imported resources). Review the generated project and linked resources, choose an environment, then confirm **Add to workspace**. Import appends records without replacing existing entries; cancel makes no changes. Imported statuses start as paused because this does not monitor the resources.
 
 For Docker Compose, the port mappings of each service are shown in the preview and saved in its notes. A `Dockerfile` adds one container with its exposed ports, and its base images set the project stack. Host addresses and ports set through variables are left out.
+
+From a Prisma `.prisma` file, a Drizzle schema (`.ts` or `.js`) or SQLAlchemy models (`.py`), the importer adds one database with its engine and lists the table or model names in the preview and in its notes. Columns and connection URLs are never copied. If the file does not say which engine it uses, the engine is set to **Other**.
 
 The importer reads declarations locally and does not run Docker, Compose or Terraform, resolve YAML aliases or includes, or save the source file, image names, environment variables, provider settings, outputs, or instance attributes. Keep original state files private: they may contain credentials, and declaration names are visible in the preview and in workspace exports. Terraform imports a subset of common AWS, Google Cloud and Azure databases, caches, functions and services. Edges connect the project to its generated resources; service-to-service dependencies and Terraform instance-level relationships are not imported.
 
@@ -109,7 +111,11 @@ Your workspace starts empty. Use **Add project** to add your own data, **Load St
 <details>
 <summary>Topology, renewals, and preferences</summary>
 
-The **Topology Canvas** shows the connections between projects and their dependencies. Choose **Focus dependencies** and select a node (or select a node before toggling focus) to highlight its upstream and downstream dependencies without changing the layout. Click an empty area or press **Esc** to clear focus. The **Database Map** shows which projects depend on each instance. **Domains & Subscriptions** tracks recurring costs, renewal dates, browser reminders, and calendar exports. **Export all renewals (.ics)** creates one calendar file offline for all domain and subscription dates from today onward, even when the 14-day filter is on.
+The **Topology Canvas** shows the connections between projects and their dependencies. Choose **Focus dependencies** and select a node (or select a node before toggling focus) to highlight its upstream and downstream dependencies without changing the layout. Click an empty area or press **Esc** to clear focus. The **Database Map** shows which projects depend on each instance. **Domains & Subscriptions** tracks recurring costs, renewal dates, browser reminders, and calendar exports.
+
+Open a domain to record its **Registrar**, **Nameservers** (one per line or comma-separated), and **SSL expiry date**. All three are optional. StackAtlas stores these details in IndexedDB and never queries DNS or contacts the domain. Update the date after renewing the certificate.
+
+SSL certificates appear in **Upcoming renewals** starting 30 days before expiry. **Domains & Subscriptions** lists the certificate and registration dates separately, including overdue dates. Each domain still counts once toward recurring costs. **Export all renewals (.ics)** includes all domain, SSL, and subscription dates from today onward, even when the list is filtered.
 
 In the graph view, toggle **Minimap** next to **Fit view** to see all resources and the current viewport. Click a point on the map to center it or drag to pan without changing the zoom level.
 
@@ -117,11 +123,15 @@ In **Topology Canvas**, open **Export** and choose **Export SVG** for a vector i
 
 Choose **Export HTML snapshot** to download a read-only file that opens directly in a browser, even offline. Clear **Fit view** to scroll the full-size diagram, or expand a project's links in the table. Review the resource names, diagram labels, monthly and annual costs before sharing. The file contains no workspace backup, notes, activity history or repository and endpoint URL fields.
 
-Use **Pause reminders** or **Resume reminders** under **Browser reminders** after granting notification permission. The choice is saved in this browser without changing site permissions or calendar exports.
+With notification permission, StackAtlas sends a daily reminder while open for SSL expirations within 30 days and other renewals within 7 days. Use **Pause reminders** or **Resume reminders** under **Browser reminders**. The choice is saved in this browser without changing site permissions or calendar exports.
 
 In **Domains & Subscriptions**, choose USD, BRL, EUR, or GBP under **Workspace currency**. Use that currency for all domain and subscription amounts. Changing it keeps the stored numbers and updates how costs and totals are displayed.
 
-**Recurring costs by category** shows each category’s share of the workspace total, monthly equivalent, and annual cost. Each bill counts once, even if several resources share it. Hosting uses the same provider and plan name checks as the project summary. Other subscriptions linked to a database go under **Databases** and the rest under **SaaS & other**. The 14-day filter only affects the renewal lists.
+Choose a **Renewal window** of 30, 60, or 90 days. Expand the alert to inspect upcoming charges in date order, including today and the last day of the window. Each domain or plan appears once at its next saved renewal date, even if the 14-day table filter is on.
+
+Set an optional **Monthly budget** and choose **Save** to compare it with the monthly equivalent of all recurring costs. The meter shows the amount remaining or over budget. **Remove budget** clears the cap. The cap stays in this browser's IndexedDB, follows the workspace currency without conversion, and stays out of exports and shared links. Merging a backup preserves the cap. Replacing the workspace clears it.
+
+**Recurring costs by category** shows each category’s share of the workspace total, monthly equivalent, and annual cost. Each bill counts once, even if several resources share it. Hosting uses the same provider and plan name checks as the project summary. Other subscriptions linked to a database go under **Databases** and the rest under **SaaS & other**. **Filter Expiring Soon** only affects the renewal lists.
 
 Open **Cost breakdown & what-if** to see every paid domain and subscription by annual cost, with the three most expensive marked. Clear a resource to preview the monthly and annual savings. Annual bills due in the next 30 days are listed separately, because they charge a whole year at once. The preview is never saved.
 
@@ -153,7 +163,7 @@ Each browser origin holds its own workspace. Reuse the same localhost port, or e
 
 [StackAtlas Workspace Check](https://github.com/marketplace/actions/stackatlas-workspace-check) validates a workspace backup, warns about upcoming domain renewals and unlinked recurring costs, and writes a GitHub Step Summary.
 
-Export a backup, name it `stackatlas-workspace.json`, and provide it in the runner's checkout. Use `@v0.7.0` for current backups, including those in BRL, EUR, or GBP. Workflows pinned to `@v0.4.0` can validate USD exports. Workflows pinned to `@v0.2.0` support backups from that version.
+Export a backup, name it `stackatlas-workspace.json`, and provide it in the runner's checkout. For backups with nameservers, SSL dates, or missing registrars, use the validator in this checkout. It also warns about SSL expiry using `--warn-days` (30 by default). The `@v0.7.0` example below supports earlier backups, including those in BRL, EUR, or GBP. Workflows pinned to `@v0.4.0` can validate USD exports. Workflows pinned to `@v0.2.0` support backups from that version.
 
 ```yaml
 name: StackAtlas check

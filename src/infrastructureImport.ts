@@ -3,8 +3,10 @@ import { resourceNameLimit, shortTextLimit, type Database, type Project, type Re
 export const infrastructureFileLimit = 1024 * 1024
 export const infrastructureNodeLimit = 100
 const portLimit = 20
+// Table names are saved in the notes, so they have to fit in contextLimit.
+const tableTextLimit = 2000
 
-export type NodeSpec = { name: string; ports?: string[] } & (
+export type NodeSpec = { name: string; ports?: string[]; tables?: string[] } & (
   | { kind: 'service'; serviceType: Service['serviceType'] }
   | { kind: 'database'; engine: Database['engine'] }
 )
@@ -349,6 +351,94 @@ export function parseDockerfile(text: string): Detected {
   return { stack: labels.length ? stackLabel(labels) : 'Docker', nodes: [withPorts(node, last.ports)] }
 }
 
+/** Blank out comments, so commented-out models are not read. Strings are kept, since a URL may contain `//`. */
+function withoutComments(text: string, pattern: RegExp): string {
+  return text.replace(pattern, (_match, quoted: string | undefined) => quoted ?? ' ')
+}
+
+function withTables(node: NodeSpec, names: string[]): NodeSpec {
+  const tables: string[] = []
+  let length = 0
+  for (const table of new Set(names.filter((value) => name(value, /^[\p{L}\p{N}_$.-]+$/u)))) {
+    length += table.length + 2
+    if (length > tableTextLimit) {
+      tables.push('+ more')
+      break
+    }
+    tables.push(table)
+  }
+  return tables.length ? { ...node, tables } : node
+}
+
+const schemaEngines = new Map<string, NodeSpec>([
+  ['postgresql', { kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL' }],
+  ['postgres', { kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL' }],
+  ['mysql', { kind: 'database', name: 'MySQL', engine: 'MySQL' }],
+  ['mariadb', { kind: 'database', name: 'MariaDB', engine: 'MariaDB' }],
+  ['sqlite', { kind: 'database', name: 'SQLite', engine: 'SQLite' }],
+  ['mongodb', { kind: 'database', name: 'MongoDB', engine: 'MongoDB' }],
+])
+
+function schemaDatabase(engine = ''): NodeSpec {
+  return schemaEngines.get(engine) ?? { kind: 'database', name: 'Database', engine: 'Other' }
+}
+
+/** Read the datasource provider and model names only; the connection URL and fields are never copied. */
+export function parsePrismaSchema(text: string): Detected {
+  checkSize(text)
+  const schema = withoutComments(text, /("(?:\\.|[^"\\\n])*")|\/\/.*/g)
+  const datasource = /^[ \t]*datasource\s+\w+\s*\{((?:"(?:\\.|[^"\\\n])*"|[^}"])*)/m.exec(schema)?.[1]
+  const provider = datasource && /^[ \t]*provider\s*=\s*"(\w+)"/m.exec(datasource)?.[1]
+  const models = [...schema.matchAll(/^[ \t]*model\s+(\w+)\s*\{/gm)].map((match) => match[1])
+  if (datasource === undefined && !models.length) throw new InfrastructureImportError('empty')
+  return { stack: 'Prisma', nodes: [withTables(schemaDatabase(provider), models)] }
+}
+
+/** Read the imported dialect and the first argument of table calls only. */
+export function parseDrizzleSchema(text: string): Detected {
+  checkSize(text)
+  const schema = withoutComments(text, /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[^]|[^`\\])*`)|\/\/.*|\/\*[^]*?\*\//g)
+  const dialect = /["']drizzle-orm\/(\w+)-core["']/.exec(schema)?.[1]
+  if (!dialect) throw new InfrastructureImportError('format')
+  // Tables may also come from `const createTable = pgTableCreator(...)` or `const auth = pgSchema('auth')`.
+  const creators = new Set([...schema.matchAll(/\b(\w+)\s*=\s*[\w.]+(TableCreator|Schema)\s*\(/g)]
+    .map(([, variable, kind]) => kind === 'Schema' ? `${variable}\\.table` : variable))
+  const tableNames = new Set([`${dialect}Table`, ...[...schema.matchAll(/\b(\w+)\s+as\s+(\w+)/g)]
+    .filter(([, imported]) => imported === `${dialect}Table`).map(([, , alias]) => alias)])
+  const call = new RegExp(`(?<![\\w.])(?:(?:\\w+\\.)?(?:${[...tableNames].join('|')})(?:\\.withRLS)?|${[...creators, '(?!)'].join('|')})\\s*\\(\\s*(["'\`])(.+?)\\1`, 'g')
+  const tables = [...schema.matchAll(call)].map((match) => match[2])
+  if (!tables.length) throw new InfrastructureImportError('empty')
+  return { stack: 'Drizzle ORM', nodes: [withTables(schemaDatabase(dialect === 'pg' ? 'postgresql' : dialect), tables)] }
+}
+
+/** Read table and model names and the dialect only; the rest of a connection URL is never copied. */
+export function parseSqlAlchemyModels(text: string): Detected {
+  checkSize(text)
+  const models = withoutComments(text, /(?:"""[^]*?"""|'''[^]*?''')|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|#.*/g)
+  const sqlModel = /^[ \t]*from\s+sqlmodel\s+import\s+[^\n#]*\bSQLModel\b/m.test(models)
+  if (!sqlModel && !/^[ \t]*(?:from|import)\s+(?:\w+_)?sqlalchemy\b/m.test(models)) throw new InfrastructureImportError('format')
+  const dialects = [...models.matchAll(/\bsqlalchemy\.dialects\.(\w+)|\bsqlalchemy\.dialects\s+import\s+(\w+)|["'](\w+)(?:\+\w+)?:\/\//g)].map((match) => match[1] ?? match[2] ?? match[3])
+  const flaskBases = new Set(['db.Model'])
+  const tables = models.split(/^(?=class\s)/m).flatMap((block) => {
+    const names = [...block.matchAll(/\b__tablename__\s*(?::[^=\n]{1,200})?=\s*(["'])(.+?)\1|\bTable\s*\(\s*(["'])(.+?)\3/g)].map((match) => match[2] ?? match[4])
+    const [, model, parents = ''] = /^class\s+(\w+)\s*\(([^)]*)\)/.exec(block) ?? []
+    if (!model || /\b__tablename__\b/.test(block)) return names
+    const bases = parents.split(',').map((parent) => parent.trim())
+    if (sqlModel && bases.includes('SQLModel') && bases.some((part) => /^table\s*=\s*True$/.test(part))) {
+      return [model.toLowerCase(), ...names]
+    }
+    if (!bases.some((parent) => flaskBases.has(parent))) return names
+    if (/^\s+__abstract__\s*=\s*True\b/m.test(block)) {
+      flaskBases.add(model)
+      return names
+    }
+    // Flask-SQLAlchemy derives a missing `__tablename__` from the class: BlogPost becomes blog_post.
+    return [model.replace(/(?<=[a-z0-9])[A-Z]|(?<!^)[A-Z](?=[a-z])/g, '_$&').toLowerCase(), ...names]
+  })
+  if (!tables.length) throw new InfrastructureImportError('empty')
+  return { stack: 'SQLAlchemy', nodes: [withTables(schemaDatabase(dialects.find((dialect) => schemaEngines.has(dialect))), tables)] }
+}
+
 /** Route by the first declaration, so Compose environment entries stay inside YAML. */
 export async function parsePastedInfrastructure(text: string): Promise<Detected> {
   checkSize(text)
@@ -370,6 +460,9 @@ export async function readInfrastructureFile(file: File) {
   if (/\.ya?ml$/.test(filename)) {
     return { stack: 'Docker Compose', nodes: await parseCompose(await file.text()), projectName: undefined } as const
   }
+  if (filename.endsWith('.prisma')) return { ...parsePrismaSchema(await file.text()), projectName: undefined }
+  if (/\.[cm]?[jt]s$/.test(filename)) return { ...parseDrizzleSchema(await file.text()), projectName: undefined }
+  if (filename.endsWith('.py')) return { ...parseSqlAlchemyModels(await file.text()), projectName: undefined }
   if (filename === 'package.json') return parsePackageJson(await file.text())
   if (filename === '.env.example' || filename === '.env.sample' || filename === 'env.example') {
     return parseEnvExample(await file.text())
@@ -379,17 +472,18 @@ export async function readInfrastructureFile(file: File) {
 
 export function makeInfrastructureMembers(
   nodes: readonly NodeSpec[], environment: Service['environment'], portsNote = (ports: string) => `Ports: ${ports}`,
+  tablesNote = (tables: string) => `Tables: ${tables}`,
 ): (Database | Service)[] {
-  return nodes.map(({ ports, ...node }) => ({
-    ...node, id: crypto.randomUUID(), notes: ports ? portsNote(ports.join(', ')) : '', environment, status: 'Paused', subscriptionIds: [],
+  return nodes.map(({ ports, tables, ...node }) => ({
+    ...node, id: crypto.randomUUID(), notes: ports ? portsNote(ports.join(', ')) : tables ? tablesNote(tables.join(', ')) : '', environment, status: 'Paused', subscriptionIds: [],
   }))
 }
 
 export function makeInfrastructureResources(
   nodes: readonly NodeSpec[], projectName: string, stack: string, environment: Service['environment'],
-  portsNote?: (ports: string) => string,
+  portsNote?: (ports: string) => string, tablesNote?: (tables: string) => string,
 ): Resource[] {
-  const members = makeInfrastructureMembers(nodes, environment, portsNote)
+  const members = makeInfrastructureMembers(nodes, environment, portsNote, tablesNote)
   const project: Project = {
     kind: 'project', id: crypto.randomUUID(), name: projectName, notes: '', repository: '',
     stack, status: 'Paused', nextSteps: '', subscriptionIds: [],

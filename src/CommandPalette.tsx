@@ -107,9 +107,9 @@ export default function CommandPalette({ resources, onClose, onSelectQueue, onSe
       key: 'action:filter-expiring',
       category: 'Actions',
       name: t('Filter Expiring Soon'),
-      type: t('Show renewals due within 14 days.'),
+      type: t('Show renewals due within 14 days and SSL certificates expiring within 30 days.'),
       domain: '',
-      keywords: [t('Expiring soon'), t('Domains & Subscriptions'), 'renewals', 'due'],
+      keywords: [t('Expiring soon'), t('Domains & Subscriptions'), 'renewals', 'due', 'SSL'],
       action: 'filter-expiring',
       icon: Timer,
     },
@@ -150,9 +150,12 @@ export default function CommandPalette({ resources, onClose, onSelectQueue, onSe
 
       switch (resource.kind) {
         case 'domain':
-          type = `${kindName} · ${resource.registrar}`
+          if (resource.registrar) {
+            type = `${kindName} · ${resource.registrar}`
+            keywords.push(resource.registrar)
+          }
           domain = resource.name
-          keywords.push(resource.registrar)
+          for (const host of resource.nameservers ?? []) keywords.push(host)
           break
         case 'project':
           type = resource.stack ? `${kindName} · ${resource.stack}` : kindName

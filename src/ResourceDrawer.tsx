@@ -1,20 +1,16 @@
-import { cloneElement, useEffect, useId, useState, type FormEvent, type ReactElement } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowUpRight, CalendarDays, ClipboardCopy, FolderKanban, Save, Sparkles, Trash2, Zap } from 'lucide-react'
 import { exportReminder } from './files'
 import { displayChoice, displayError } from './i18n'
 import { hasSensitiveUrlName, inferNodeFromUrl, type InferredNode } from './inferNodeFromUrl'
 import { usePreferences } from './preferences'
 import { contextLimit, cycles, databaseStatuses, edgeLabel, edgeLabelLimit, outgoingTargets, pruneEdgeLabels, engines, environments, getStatus, isRenewal, kindLabels, makeResource, projectLinks, projectStatuses, resourceKinds, resourceSchema, serviceTypes, type Currency, type Project, type Resource, type ResourceKind } from './model'
-import { Badge, CloseButton, KindIcon, Modal, kindIcons } from './ui'
+import { Badge, CloseButton, Field, KindIcon, Modal, kindIcons } from './ui'
 import { demoText } from './demo'
 import { LastTouched } from './ProjectContext'
 import { formatArchitecture, type ArchitectureFormat } from './architecture'
 import { EndpointHealth } from './EndpointHealth'
-
-function Field({ label, children }: { label: string; children: ReactElement<{ 'aria-labelledby'?: string }> }) {
-  const labelId = useId()
-  return <label className="field"><span id={labelId}>{label}</span>{cloneElement(children, { 'aria-labelledby': labelId })}</label>
-}
+import { DomainFields } from './DomainFields'
 
 function Choices({ options, value, onChange, 'aria-labelledby': labelledBy }: { options: readonly string[]; value: string; onChange: (value: string) => void; 'aria-labelledby'?: string }) {
   const { t } = usePreferences()
@@ -110,7 +106,7 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
           || (current.subscriptionIds.length && !preservesSubscriptions),
         )
       case 'domain':
-        return Boolean(current.registrar.trim() || current.annualCost > 0 || current.projectId !== null)
+        return Boolean(current.registrar?.trim() || current.nameservers?.length || current.sslExpiresOn || current.annualCost > 0 || current.projectId !== null)
       case 'database':
       case 'service':
         return Boolean(current.subscriptionIds.length && !preservesSubscriptions)
@@ -127,7 +123,7 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
       case 'service':
         return { ...base, serviceType: match.serviceType ?? base.serviceType, environment: match.environment ?? base.environment }
       case 'domain':
-        return { ...base, registrar: base.registrar.trim() ? base.registrar : match.provider }
+        return { ...base, registrar: base.registrar?.trim() ? base.registrar : match.provider }
       case 'project':
         return { ...base, stack: base.stack.trim() ? base.stack : match.provider }
       case 'subscription':
@@ -195,7 +191,8 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
       const issue = result.error.issues[0]
       const labels = {
         name: draft.kind === 'domain' ? 'Domain name' : 'Name',
-        registrar: 'Registrar', expiresOn: 'Expiration date', annualCost: 'Annual cost ({currency})',
+        registrar: 'Registrar', nameservers: 'Nameservers', sslExpiresOn: 'SSL expiry date',
+        expiresOn: 'Domain expiry date', annualCost: 'Annual cost ({currency})',
         projectId: 'Linked project', status: 'Status', stack: 'Stack', repository: 'Repository URL',
         nextSteps: 'Next step', pauseReason: 'Pause reason', databaseIds: 'Linked databases', serviceIds: 'Linked services', subscriptionIds: 'Linked subscriptions',
         engine: 'Engine', environment: 'Environment', provider: 'Provider', cycle: 'Billing cycle',
@@ -276,12 +273,11 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
               </div>
             )}
             {draft.kind === 'domain' && <>
-              <Field label={t('Registrar')}><input required maxLength={120} value={draft.registrar} onChange={(event) => setDraft({ ...draft, registrar: event.target.value })} /></Field>
+              <DomainFields domain={draft} onChange={(fields) => setDraft({ ...draft, ...fields })} />
               <div className="field-grid">
-                <Field label={t('Expiration date')}><input required type="date" value={draft.expiresOn} onChange={(event) => setDraft({ ...draft, expiresOn: event.target.value })} /></Field>
                 <Field label={t('Annual cost ({currency})', { currency: editCurrency })}><input required type="number" min="0" max="999999999" step="0.01" value={Number.isNaN(draft.annualCost) ? '' : draft.annualCost} onChange={(event) => setDraft({ ...draft, annualCost: event.target.valueAsNumber })} /></Field>
+                <label className="checkbox-row"><input type="checkbox" checked={draft.autoRenew} onChange={(event) => setDraft({ ...draft, autoRenew: event.target.checked })} />{t('Auto-renew')}</label>
               </div>
-              <label className="checkbox-row"><input type="checkbox" checked={draft.autoRenew} onChange={(event) => setDraft({ ...draft, autoRenew: event.target.checked })} />{t('Auto-renew')}</label>
               <Field label={t('Linked project')}>
                 <select value={draft.projectId ?? ''} onChange={(event) => setDraft({ ...draft, projectId: event.target.value || null })}>
                   <option value="">{t('Unlinked')}</option>

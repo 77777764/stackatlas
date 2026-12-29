@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowDownToLine, ArrowLeftRight, ArrowUpRight, ArrowUpToLine, CalendarDays, Check, ClipboardPaste, ChevronDown, ChevronRight, Database, FlaskConical, FolderKanban, HardDrive, Keyboard, Languages, Link2, Network, Plus, QrCode, RotateCcw, Search, SunMoon } from 'lucide-react'
-import { appendWorkspaceResources, deleteResource, duplicateProject, initializeWorkspace, observeResourceChanges, readWorkspace, replaceWorkspace, restoreResourceSnapshot, reorderQueueProject, restoreBackup, saveResource, setWorkspaceCurrency } from './storage'
+import { appendWorkspaceResources, deleteResource, duplicateProject, initializeWorkspace, observeResourceChanges, readWorkspace, replaceWorkspace, restoreResourceSnapshot, reorderQueueProject, restoreBackup, saveResource, setMonthlyCap, setWorkspaceCurrency } from './storage'
 import { defaultCurrency, kindLabels, localDate, makeResource, resourceKinds, type Currency, type Project, type Resource, type ResourceKind } from './model'
 import { makeDemo } from './demo'
 import { makePreset, presets, presetSummary } from './presets'
@@ -385,6 +385,18 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
       replacement,
       message: 'Demo stack loaded',
     }))
+  }
+
+  async function changeMonthlyCap(cap?: number) {
+    if (!ready || busy) return
+    setBusy(true)
+    try {
+      await setMonthlyCap(cap)
+    } catch {
+      setToast({ message: 'The browser could not update this workspace.', error: true })
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function changeCurrency(nextCurrency: Currency) {
@@ -782,6 +794,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
           </>}
           {ready && view === 'renewals' && <Renewals {...screenProps} create={create} notifications={permission} enableNotifications={() => void enableNotifications()}
             remindersEnabled={remindersEnabled} toggleReminders={toggleReminders}
+            monthlyCap={query?.workspace?.monthlyCap} changeMonthlyCap={(cap) => void changeMonthlyCap(cap)}
             changeCurrency={(nextCurrency) => void changeCurrency(nextCurrency)} currencyDisabled={busy}
             filterExpiring={expiringRenewalsOnly} clearExpiringFilter={() => setExpiringRenewalsOnly(false)} />}
           {ready && view === 'projects' && <ExecutionQueue resources={resources} queueOrder={query?.workspace?.queueOrder} reorderProject={reorderQueueProject} today={today} now={now} create={() => create('project')}

@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie'
-import { currencySchema, defaultCurrency, exportSchema, isRenewal, pruneEdgeLabels, stripEmptyEndpoint, type Currency, type Database, type Domain, type Project, type Resource, type Service } from './model'
+import { budgetCapSchema, currencySchema, defaultCurrency, exportSchema, isRenewal, pruneEdgeLabels, stripEmptyEndpoint, type Currency, type Database, type Domain, type Project, type Resource, type Service } from './model'
 import type { Backup } from './backupDiff'
 import { copyProjectStack } from './projectCopy'
 import { moveQueueOrder } from './queueOrder'
@@ -9,6 +9,7 @@ interface Workspace {
   id: 'workspace'
   resources: Resource[]
   currency?: Currency
+  monthlyCap?: number
   queueOrder?: string[]
 }
 
@@ -97,7 +98,10 @@ export function restoreBackup(current: Backup, result: Backup, merge: boolean) {
     // Confirm the exact preview, including an empty workspace, before writing.
     const stored = await readWorkspace()
     if (stored?.currency !== current.currency || JSON.stringify(stored.resources) !== JSON.stringify(current.resources)) return false
-    await db.workspace.put({ id: 'workspace', resources, currency: result.currency, ...(merge && stored?.queueOrder ? { queueOrder: stored.queueOrder } : {}) })
+    await db.workspace.put({
+      id: 'workspace', resources, currency: result.currency,
+      ...(merge ? { queueOrder: stored.queueOrder, monthlyCap: stored.monthlyCap } : {}),
+    })
     if (!merge) await db.reminders.clear()
     return true
   })
@@ -112,6 +116,11 @@ export function reorderQueueProject(sourceId: string, targetId: string) {
     await db.workspace.update('workspace', { queueOrder })
     return true
   })
+}
+
+export async function setMonthlyCap(cap?: number) {
+  const updated = await db.workspace.update('workspace', { monthlyCap: budgetCapSchema.parse(cap) })
+  if (!updated) throw new Error('Workspace is unavailable.')
 }
 
 export async function setWorkspaceCurrency(currency: Currency) {

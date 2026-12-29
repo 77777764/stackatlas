@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
+import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parseSqlAlchemyModels, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
 import { exportSchema } from '../src/model'
 
 const redact = 'SHOULD_NOT_APPEAR'
@@ -300,4 +300,113 @@ test('Dockerfiles are recognized by file name and when pasted', async () => {
   assert.equal((await parsePastedInfrastructure(text)).stack, 'Go')
   assert.equal((await parsePastedInfrastructure('ARG V=1\nFROM python:$V')).stack, 'Python')
   assert.equal((await parsePastedInfrastructure('services: { web: { image: node } }')).stack, 'Docker Compose')
+})
+
+test('Prisma schemas give the engine and model names only', () => {
+  const detected = parsePrismaSchema(`
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  url      = "postgresql://user:}${redact}@localhost/db" // provider = "mysql"
+  provider = "postgresql"
+}
+model User {
+  id    Int    @id
+  posts Post[]
+  model String @default("${redact}")
+}
+/// A blog post
+model Post { id Int @id }
+// model Draft { id Int @id }
+enum Role { ADMIN }
+`)
+  const database = { kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL', tables: ['User', 'Post'] }
+  assert.deepEqual(detected, { stack: 'Prisma', nodes: [database] })
+  for (const [provider, engine] of [['mysql', 'MySQL'], ['sqlite', 'SQLite'], ['mongodb', 'MongoDB'], ['sqlserver', 'Other']]) {
+    const [node] = parsePrismaSchema(`datasource db { \n provider = "${provider}" \n }`).nodes
+    assert.equal(node.kind === 'database' && node.engine, engine)
+  }
+  assert.throws(() => parsePrismaSchema('enum Role { ADMIN }'), { code: 'empty' })
+  assert.throws(() => parsePrismaSchema('/'.repeat(infrastructureFileLimit + 1)), { code: 'file-size' })
+})
+
+test('Drizzle schemas give the dialect and table names only', () => {
+  const detected = parseDrizzleSchema(`
+import { pgSchema, pgTable, pgTableCreator, text } from 'drizzle-orm/pg-core'
+const createTable = pgTableCreator((name) => \`app_\${name}\`)
+export const auth = pgSchema('auth')
+export const users = pgTable('users', { url: text('url').default('https://${redact}') })
+// export const drafts = pgTable('drafts', {})
+/* pgTable('old', {}) */
+export const posts = createTable(
+  "posts",
+  { id: text("id") },
+)
+export const sessions = auth.table('sessions', {})
+`)
+  assert.deepEqual(detected, {
+    stack: 'Drizzle ORM', nodes: [{ kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL', tables: ['users', 'posts', 'sessions'] }],
+  })
+  for (const [dialect, engine] of [['mysql', 'MySQL'], ['sqlite', 'SQLite'], ['singlestore', 'Other']]) {
+    const [node] = parseDrizzleSchema(`import { ${dialect}Table } from "drizzle-orm/${dialect}-core"\n${dialect}Table("users", {})`).nodes
+    assert.deepEqual([node.kind === 'database' && node.engine, node.tables], [engine, ['users']])
+  }
+  for (const code of [
+    "import { pgTable as table } from 'drizzle-orm/pg-core'\ntable('users', {})",
+    "import * as p from 'drizzle-orm/pg-core'\np.pgTable('users', {})",
+    "import * as p from 'drizzle-orm/pg-core'\nconst create = p.pgTableCreator((name) => name)\ncreate('users', {})",
+    "import { pgTable } from 'drizzle-orm/pg-core'\npgTable.withRLS('users', {})",
+  ]) assert.deepEqual(parseDrizzleSchema(code).nodes[0].tables, ['users'], code)
+  assert.throws(() => parseDrizzleSchema('export const a = 1'), { code: 'format' })
+  assert.throws(() => parseDrizzleSchema("import { pgEnum } from 'drizzle-orm/pg-core'"), { code: 'empty' })
+})
+
+test('SQLModel adds table models without treating validation models as tables', () => {
+  const schema = 'from sqlmodel import SQLModel\nclass BlogPost(SQLModel, table=True):\n    pass\nclass Payload(SQLModel):\n    pass'
+  assert.deepEqual(parseSqlAlchemyModels(schema).nodes, [
+    { kind: 'database', name: 'Database', engine: 'Other', tables: ['blogpost'] },
+  ])
+})
+
+test('SQLAlchemy models give the dialect and table names only', () => {
+  const detected = parseSqlAlchemyModels(`
+"""Models. __tablename__ = 'docs'"""
+from sqlalchemy import Column, ForeignKey, Table, create_engine
+docs = "https://example.com"
+engine = create_engine("mysql+pymysql://user:${redact}@localhost/db")
+class User(Base):
+    __tablename__ = "users"  # Table("comment")
+    team = Column(ForeignKey("teams.id"))
+members = Table(
+    'members', Base.metadata)
+`)
+  assert.deepEqual(detected, {
+    stack: 'SQLAlchemy', nodes: [{ kind: 'database', name: 'MySQL', engine: 'MySQL', tables: ['users', 'members'] }],
+  })
+  const model = "class A(db.Model):\n    __tablename__ = 'a'\n"
+  for (const [imports, engine] of [
+    ['from flask_sqlalchemy import SQLAlchemy', 'Other'],
+    ['from sqlalchemy.dialects.postgresql import JSONB', 'PostgreSQL'],
+    ['from sqlalchemy.dialects import sqlite', 'SQLite'],
+  ]) {
+    const [node] = parseSqlAlchemyModels(`${imports}\n${model}`).nodes
+    assert.equal(node.kind === 'database' && node.engine, engine, imports)
+  }
+  const flask = `from flask_sqlalchemy import SQLAlchemy\n${model}class Timed(db.Model):\n    __abstract__ = True\nclass BlogPost(Mixin, db.Model):\n    id = 1\nclass Tag(Timed):\n    id = 1\nclass Form(Base):\n    id = 1\n`
+  assert.deepEqual(parseSqlAlchemyModels(flask).nodes[0].tables, ['a', 'blog_post', 'tag'])
+  assert.throws(() => parseSqlAlchemyModels(model), { code: 'format' })
+  assert.throws(() => parseSqlAlchemyModels('import sqlalchemy'), { code: 'empty' })
+})
+
+test('ORM schemas are recognized by file name and their tables are saved in the notes', async () => {
+  const drizzle = "import { pgTable } from 'drizzle-orm/pg-core'\nexport const users = pgTable('users', {})"
+  assert.equal((await readInfrastructureFile(new File([drizzle], 'schema.ts'))).stack, 'Drizzle ORM')
+  assert.equal((await readInfrastructureFile(new File(["import sqlalchemy\nTable('a')"], 'models.py'))).stack, 'SQLAlchemy')
+  const models = Array.from({ length: 500 }, (_, index) => `model Model${index} { id Int @id }`).join('\n')
+  const { stack, nodes } = await readInfrastructureFile(new File([models], 'schema.prisma'))
+  assert.equal(nodes[0].tables?.at(-1), '+ more')
+  const resources = makeInfrastructureResources(nodes, 'Sample', stack, 'Local')
+  assert.match(resources[1].notes, /^Tables: Model0, Model1, /)
+  assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
 })
