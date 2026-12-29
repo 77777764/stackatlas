@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ArrowRight, Bell, CalendarDays, CircleDollarSign, Clock3, Database, Download, Layers3, Plus } from 'lucide-react'
-import { byRecentActivity, currencies, daysUntil, getStatus, isRenewal, kindLabels, renewalDate, type Currency, type Renewal, type Resource, type ResourceKind } from './model'
+import { ArrowRight, Bell, CalendarDays, CircleDollarSign, Clock3, Database, Download, Layers3, LockKeyhole, Plus } from 'lucide-react'
+import { byRecentActivity, currencies, daysUntil, expiryStatus, getStatus, isRenewal, kindLabels, renewalDate, renewalEvents, type Currency, type Renewal, type RenewalEvent, type Resource, type ResourceKind } from './model'
 import { exportAllRenewals, exportReminder, exportRenewalsCsv } from './files'
 import { recurringCosts } from './costs'
 import { RenewalOutlook } from './RenewalOutlook'
@@ -19,7 +19,7 @@ export function TopologyStats({ resources, today }: Pick<ScreenProps, 'resources
   const databases = resources.filter((resource) => resource.kind === 'database')
   const subscriptions = resources.filter((resource) => resource.kind === 'subscription')
   const services = resources.filter((resource) => resource.kind === 'service')
-  const approaching = domains.filter((domain) => daysUntil(domain.expiresOn, today) <= 14).length
+  const approaching = domains.filter((domain) => getStatus(domain, today) !== 'Healthy').length
   const active = projects.filter((project) => project.status === 'Synced' || project.status === 'In progress').length
   const connected = new Set(projects.flatMap((project) => project.databaseIds)).size
   const monthly = subscriptions.reduce((sum, subscription) => sum + subscription.amount / (subscription.cycle === 'Annual' ? 12 : 1), 0)
@@ -45,13 +45,16 @@ export function TopologyStats({ resources, today }: Pick<ScreenProps, 'resources
   )
 }
 
-function upcoming(resources: Resource[]) {
-  return resources.filter(isRenewal).sort((a, b) => renewalDate(a).localeCompare(renewalDate(b)))
+function upcoming(resources: Resource[], today: string) {
+  return resources.filter(isRenewal).flatMap(renewalEvents)
+    .map((event) => ({ ...event, status: expiryStatus(event.date, today, event.type) }))
+    .filter(({ type, status }) => type === 'renewal' || status !== 'Healthy')
+    .sort((a, b) => a.date.localeCompare(b.date))
 }
 
 export function WorkspaceOverview({ resources, today, inspect }: ScreenProps) {
   const { t, date } = usePreferences()
-  const renewals = upcoming(resources).slice(0, 3)
+  const renewals = upcoming(resources, today).slice(0, 3)
   const projects = resources.filter((item) => item.kind === 'project').sort(byRecentActivity).slice(0, 3)
 
   return (
@@ -68,10 +71,10 @@ export function WorkspaceOverview({ resources, today, inspect }: ScreenProps) {
       <section className="panel overview-card">
         <header className="panel-header"><div className="panel-heading"><CalendarDays size={17} /><h2>{t('Upcoming renewals')}</h2></div><a href="#renewals" className="text-link">{t('View renewals')} <ArrowRight size={14} /></a></header>
         {renewals.length === 0 && <p className="empty-inline">{t('No renewals scheduled.')}</p>}
-        {renewals.map((resource) => <button key={resource.id} type="button" className="overview-row" onClick={() => inspect(resource)}>
+        {renewals.map(({ resource, type, date: due, status }) => <button key={`${resource.id}:${type}`} type="button" className="overview-row" onClick={() => inspect(resource)}>
           <KindIcon kind={resource.kind} />
-          <span className="overview-identity"><span className="mono">{resource.name}</span><span>{date(renewalDate(resource))}</span></span>
-          <span className="overview-value mono" data-tone={getStatus(resource, today)}>{renewalTiming(daysUntil(renewalDate(resource), today), t)}</span>
+          <span className="overview-identity"><span className="mono">{resource.name}</span><span>{type === 'ssl' && `${t('SSL expiry')} · `}{date(due)}</span></span>
+          <span className="overview-value mono" data-tone={status}>{renewalTiming(daysUntil(due, today), t)}</span>
         </button>)}
       </section>
     </div>
@@ -92,17 +95,20 @@ export function Renewals({ resources, today, inspect, create, notifications, ena
   clearExpiringFilter: () => void
 }) {
   const { t, currency, money, language } = usePreferences()
-  const allEntries = upcoming(resources)
-  const exportable = allEntries.filter((resource) => renewalDate(resource) >= today)
-  const entries = filterExpiring ? allEntries.filter((resource) => daysUntil(renewalDate(resource), today) <= 14) : allEntries
+  const allEntries = resources.filter(isRenewal)
+  const canExport = allEntries.some((resource) => renewalEvents(resource).some(({ date }) => date >= today))
+  const events = upcoming(resources, today)
+  const due = events.filter(({ status }) => status !== 'Healthy')
+  const sslDue = due.filter(({ type }) => type === 'ssl').length
+  // A domain may have two deadlines, but only one inventory row and one cost.
+  const entries = [...new Set((filterExpiring ? due : events).map(({ resource }) => resource))]
   const costs = recurringCosts(resources)
   const [showWhatIf, setShowWhatIf] = useState(false)
-  const due = allEntries.filter((resource) => daysUntil(renewalDate(resource), today) <= 14)
   const notes = {
     granted: 'On · checks while StackAtlas is open',
     denied: 'Blocked in browser settings',
     unsupported: 'Unavailable in this browser',
-    default: 'Alerts for the next 7 days while the app is open',
+    default: 'Get daily reminders while the app is open, starting 7 days before renewals and 30 days before SSL expiry.',
   } as const
 
   return (
@@ -115,7 +121,7 @@ export function Renewals({ resources, today, inspect, create, notifications, ena
           </select>
         </label>
         <p id="workspace-currency-help">{t('All recurring costs use this currency. Changing it keeps the saved amounts.')}</p>
-        <button type="button" className="button" disabled={!exportable.length} onClick={() => exportAllRenewals(exportable, t, language)}>
+        <button type="button" className="button" disabled={!canExport} onClick={() => exportAllRenewals(allEntries, t, language, today)}>
           <CalendarDays size={16} aria-hidden />{t('Export all renewals (.ics)')}
         </button>
         <button type="button" className="button" disabled={!allEntries.length} onClick={() => exportRenewalsCsv(resources, currency)}>
@@ -125,7 +131,10 @@ export function Renewals({ resources, today, inspect, create, notifications, ena
       <div className="renewal-stats">
         <div className="panel compact-stat"><span className="stat-symbol"><CircleDollarSign size={20} /></span><div><span>{t('Monthly equivalent')}</span><strong className="mono">{money(costs.annual / 12)}</strong></div></div>
         <div className="panel compact-stat"><span className="stat-symbol"><CalendarDays size={19} /></span><div><span>{t('Annual total')}</span><strong className="mono">{money(costs.annual)}</strong></div></div>
-        <div className="panel compact-stat"><span className="stat-symbol amber"><Clock3 size={19} /></span><div><span>{t('Due in 14 days or overdue')}</span><strong className="mono">{due.length}</strong></div></div>
+        <div className="panel compact-stat"><span className="stat-symbol amber"><Clock3 size={19} /></span><div><span>{t('Renewals due within 14 days or overdue')}</span><strong className="mono">{due.length - sslDue}</strong></div></div>
+        {allEntries.some((item) => item.kind === 'domain' && item.sslExpiresOn) && <div className="panel compact-stat">
+          <span className="stat-symbol amber"><LockKeyhole size={19} /></span><div><span>{t('SSL expiring within 30 days or overdue')}</span><strong className="mono">{sslDue}</strong></div>
+        </div>}
       </div>
       <RenewalOutlook entries={allEntries} today={today} inspect={inspect} annual={costs.annual}
         cap={monthlyCap} save={changeMonthlyCap} disabled={currencyDisabled} />
@@ -137,7 +146,7 @@ export function Renewals({ resources, today, inspect, create, notifications, ena
         {showWhatIf && <CostWhatIf resources={resources} today={today} />}
       </>}
       {filterExpiring && <div className="panel renewal-filter" role="status">
-        <p><Clock3 size={16} aria-hidden />{t('Showing renewals due within 14 days.')}</p>
+        <p><Clock3 size={16} aria-hidden />{t('Showing renewals due within 14 days and SSL certificates expiring within 30 days.')}</p>
         <button type="button" className="button" onClick={clearExpiringFilter}>{t('Show all renewals')}</button>
       </div>}
       <div className="panel notifications-row">
@@ -193,6 +202,11 @@ function RenewalTable({ kind, entries, today, inspect, create }: {
 }) {
   const { t, date, money, language } = usePreferences()
   const Icon = kindIcons[kind]
+  const showSsl = entries.some((item) => item.kind === 'domain' && item.sslExpiresOn)
+  const deadline = (value: string, type: RenewalEvent['type']) => <>
+    <time dateTime={value} data-tone={expiryStatus(value, today, type)}>{date(value)}</time>
+    <span className="table-secondary">{renewalTiming(daysUntil(value, today), t)}</span>
+  </>
   return (
     <section className="panel inventory-panel">
       <header className="panel-header">
@@ -202,12 +216,21 @@ function RenewalTable({ kind, entries, today, inspect, create }: {
       {entries.length === 0 ? <EmptyState icon={<Icon size={23} />} title={t(kind === 'domain' ? 'No domains yet' : 'No subscriptions yet')} /> : (
         <div className="table-scroll">
           <table>
-            <thead><tr><th scope="col">{t('Name')}</th><th scope="col">{t(kind === 'domain' ? 'Registrar' : 'Provider')}</th><th scope="col">{t('Next renewal')}</th><th scope="col">{t('Status')}</th><th scope="col">{t('Cost')}</th><th scope="col"><span className="sr-only">{t('Reminder')}</span></th></tr></thead>
+            <thead><tr>
+              <th scope="col">{t('Name')}</th>
+              {showSsl && <th scope="col">{t('SSL expiry')}</th>}
+              <th scope="col">{t(kind === 'domain' ? 'Registrar' : 'Provider')}</th>
+              <th scope="col">{t('Next renewal')}</th>
+              <th scope="col">{t('Status')}</th>
+              <th scope="col">{t('Cost')}</th>
+              <th scope="col"><span className="sr-only">{t('Reminder')}</span></th>
+            </tr></thead>
             <tbody>{entries.map((item) => (
               <tr key={item.id}>
                 <th scope="row"><button type="button" className="resource-link mono" onClick={() => inspect(item)}>{item.name}</button></th>
-                <td>{item.kind === 'domain' ? item.registrar : item.provider}<span className="table-secondary">{item.kind === 'domain' ? t(item.autoRenew ? 'Auto-renew on' : 'Auto-renew off') : t(item.cycle)}</span></td>
-                <td className="mono">{date(renewalDate(item))}<span className="table-secondary">{renewalTiming(daysUntil(renewalDate(item), today), t)}</span></td>
+                {showSsl && <td className="mono">{item.kind === 'domain' && item.sslExpiresOn ? deadline(item.sslExpiresOn, 'ssl') : '—'}</td>}
+                <td>{item.kind === 'domain' ? item.registrar || '—' : item.provider}<span className="table-secondary">{item.kind === 'domain' ? t(item.autoRenew ? 'Auto-renew on' : 'Auto-renew off') : t(item.cycle)}</span></td>
+                <td className="mono">{deadline(renewalDate(item), 'renewal')}</td>
                 <td><Badge status={getStatus(item, today)} /></td>
                 <td className="mono">{money(item.kind === 'domain' ? item.annualCost : item.amount)} <span className="table-secondary inline">/ {t(item.kind === 'domain' || item.cycle === 'Annual' ? 'yr' : 'mo')}</span></td>
                 <td><button type="button" className="icon-button" title={t('Export .ics Reminder')} aria-label={t('Export .ics Reminder for {name}', { name: item.name })} onClick={() => exportReminder(item, t, language)}><CalendarDays size={17} /></button></td>
