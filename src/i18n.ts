@@ -76,6 +76,7 @@ const portuguese = {
   'Free edge plan': 'Plano edge gratuito',
   'Add resource': 'Adicionar recurso',
   'Export JSON': 'Exportar JSON',
+  'Export CSV': 'Exportar CSV',
   'Export': 'Exportar',
   'Export diagram': 'Exportar diagrama',
   'Diagram export options': 'Opções de exportação do diagrama',
