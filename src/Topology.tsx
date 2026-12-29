@@ -8,6 +8,7 @@ import { displayChoice, type Message, type Translator } from './i18n'
 import { usePreferences } from './preferences'
 import { demoText } from './demo'
 import { downloadBlob } from './files'
+import { makeTopologyHtml } from './topologyHtml'
 import { formatReadmeSnippet } from './handoff'
 import { canExportPng, defaultExportPadding, makeTopologyMermaid, makeTopologyPng, makeTopologySvg, maxExportPadding, placeEdgeBadge, topologyConnectionPath, type DiagramRect, type MermaidDirection, type PngScale } from './topologyExport'
 import { SNAP_GRID_SIZE, autoLayout, mergePositions, snapPosition, withPositions, type LayoutDirection, type Position as LayoutPosition, type PositionMap } from './layout'
@@ -252,7 +253,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
   redo: () => void
   loadStarterTemplate?: () => void
 }) {
-  const { t, theme, money } = usePreferences()
+  const { t, theme, money, language } = usePreferences()
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<Message | null>(null)
   const [showMinimap, setShowMinimap] = useState(false)
@@ -394,7 +395,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
       setExportError('The browser could not copy the topology diagram.')
     }
   }
-  async function exportImage(format: 'svg' | 'png') {
+  async function exportDiagram(format: 'svg' | 'png' | 'html') {
     setExportError(null)
     setExportNotice(null)
     setExporting(true)
@@ -402,9 +403,14 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
       const palette = readPalette(exportTheme === 'current' ? undefined : exportTheme)
       const graph = makeTopologySvg(selectedNodes.map(({ id, position, data: { resource, status } }) => ({
         id, ...position, kind: resource.kind, name: resource.name, subtitle: resourceSubtitle(resource, t, money), status: t(status),
-      })), edges, palette, { padding: exportPadding, transparent })
+      })), edges, palette, { padding: exportPadding, transparent: format !== 'html' && transparent })
       if (!graph) return
       if (exportMenu.current) exportMenu.current.open = false
+      if (format === 'html') {
+        const html = makeTopologyHtml(graph, resources, { t, money, language, today })
+        downloadBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), 'stackatlas-topology.html')
+        return
+      }
       const svg = new Blob([graph.svg], { type: 'image/svg+xml;charset=utf-8' })
       if (format === 'png' && !canExportPng(graph.width, graph.height, pngScale)) {
         setExportError('This graph is too large for PNG. Export SVG instead.')
@@ -413,7 +419,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
       const image = format === 'svg' ? svg : await makeTopologyPng(svg, graph.width, graph.height, pngScale)
       downloadBlob(image, `stackatlas-topology.${format}`)
     } catch {
-      setExportError('The topology image could not be exported.')
+      setExportError(format === 'html' ? 'The HTML snapshot could not be exported.' : 'The topology image could not be exported.')
     } finally {
       setExporting(false)
     }
@@ -447,9 +453,11 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
               <label className="export-field"><span>{t('Image theme')}</span><select value={exportTheme} onChange={(event) => setExportTheme(event.target.value as typeof exportTheme)}><option value="current">{t('Current theme')}</option><option value="light">{t('Light')}</option><option value="matte">{t('Dark')}</option></select></label>
               <label className="export-field"><span>{t('PNG scale')}</span><select value={pngScale} onChange={(event) => setPngScale(Number(event.target.value) as PngScale)}><option value={2}>2×</option><option value={3}>3×</option></select></label>
               <div className="export-buttons">
-                <button type="button" className="button" disabled={exporting} onClick={() => void exportImage('svg')}>{t('Export SVG')}</button>
-                <button type="button" className="button" disabled={exporting} onClick={() => void exportImage('png')}>{t('Export PNG ({scale}×)', { scale: pngScale })}</button>
+                <button type="button" className="button" disabled={exporting} onClick={() => void exportDiagram('svg')}>{t('Export SVG')}</button>
+                <button type="button" className="button" disabled={exporting} onClick={() => void exportDiagram('png')}>{t('Export PNG ({scale}×)', { scale: pngScale })}</button>
               </div>
+              <button type="button" className="button" aria-describedby="html-export-hint" disabled={exporting} onClick={() => void exportDiagram('html')}>{t('Export HTML snapshot')}</button>
+              <small id="html-export-hint">{t('Includes costs, names and labels. Review before sharing.')}</small>
               <label className="export-field"><span>{t('Mermaid direction')}</span><select value={mermaidDirection} onChange={(event) => setMermaidDirection(event.target.value as MermaidDirection)}><option value="LR">flowchart LR</option><option value="TD">graph TD</option></select></label>
               <div className="export-buttons">
                 <button type="button" className="button export-wide" onClick={() => void copyDiagram('mermaid')}>{t('Copy Mermaid')}</button>
