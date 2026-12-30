@@ -439,12 +439,52 @@ export function parseSqlAlchemyModels(text: string): Detected {
   return { stack: 'SQLAlchemy', nodes: [withTables(schemaDatabase(dialects.find((dialect) => schemaEngines.has(dialect))), tables)] }
 }
 
+function sqlIdentifier(raw: string): string {
+  const part = raw.split('.').at(-1) ?? raw
+  return part.replace(/^[`"\[]|[`"\]]$/g, '')
+}
+
+function detectSqlDialect(sql: string): string | undefined {
+  if (/\b(?:BIGSERIAL|SMALLSERIAL|SERIAL|TIMESTAMPTZ|JSONB|BYTEA|CREATE\s+EXTENSION)\b/i.test(sql) || /::\s*[a-z_]/i.test(sql)) {
+    return 'postgresql'
+  }
+  if (/\b(?:AUTO_INCREMENT|UNSIGNED)\b/i.test(sql) || /\bENGINE\s*=\s*(?:InnoDB|MyISAM|MEMORY)\b/i.test(sql) || /`[^`\r\n]+`/.test(sql)) {
+    return 'mysql'
+  }
+  if (/\b(?:AUTOINCREMENT|WITHOUT\s+ROWID)\b/i.test(sql) || /^\s*PRAGMA\s+/im.test(sql)) {
+    return 'sqlite'
+  }
+  return undefined
+}
+
+/** Read CREATE TABLE and REFERENCES table names and dialect hints only; default values and seed data are ignored. */
+export function parseSqlSchema(text: string): Detected {
+  checkSize(text)
+  const sql = withoutComments(text, /('(?:''|\\.|[^'\\\r\n])*')|--[^\r\n]*|\/\*[^]*?\*\//g)
+  const ident = '(?:[`"\\[]?[\\p{L}_][\\p{L}\\p{N}_$]*[`"\\]]?)'
+  const tableNamePattern = `(${ident}(?:\\.${ident})?)`
+  const createPattern = new RegExp(
+    `\\bCREATE\\s+(?:(?:GLOBAL|LOCAL)\\s+)?(?:TEMPORARY|TEMP|UNLOGGED\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${tableNamePattern}`,
+    'giu',
+  )
+  const refPattern = new RegExp(`\\bREFERENCES\\s+${tableNamePattern}`, 'giu')
+
+  const created = [...sql.matchAll(createPattern)].map((match) => sqlIdentifier(match[1]))
+  if (!created.length) throw new InfrastructureImportError('empty')
+  const referenced = [...sql.matchAll(refPattern)].map((match) => sqlIdentifier(match[1]))
+  const dialect = detectSqlDialect(sql)
+  return { stack: 'SQL', nodes: [withTables(schemaDatabase(dialect), [...created, ...referenced])] }
+}
+
 /** Route by the first declaration, so Compose environment entries stay inside YAML. */
 export async function parsePastedInfrastructure(text: string): Promise<Detected> {
   checkSize(text)
   const first = text.split(/\r?\n/).find((line) => /^\s*[^#\s]/.test(line))?.trimStart()
   if (!first) throw new InfrastructureImportError('empty')
   if (first.startsWith('{')) return parsePackageJson(text)
+  if (/^(?:CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMPORARY|TEMP|UNLOGGED\s+)?TABLE|PRAGMA|--|\/\*)/i.test(first) && /\bCREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMPORARY|TEMP|UNLOGGED\s+)?TABLE\b/i.test(text)) {
+    return parseSqlSchema(text)
+  }
   if (/^(?:export\s+)?[\w]+\s*=/.test(first)) return parseEnvExample(text)
   if (/^(?:FROM|ARG)\s+[^:\s]/i.test(first)) return parseDockerfile(text)
   return { stack: 'Docker Compose', nodes: await parseCompose(text) }
@@ -463,6 +503,7 @@ export async function readInfrastructureFile(file: File) {
   if (filename.endsWith('.prisma')) return { ...parsePrismaSchema(await file.text()), projectName: undefined }
   if (/\.[cm]?[jt]s$/.test(filename)) return { ...parseDrizzleSchema(await file.text()), projectName: undefined }
   if (filename.endsWith('.py')) return { ...parseSqlAlchemyModels(await file.text()), projectName: undefined }
+  if (filename.endsWith('.sql')) return { ...parseSqlSchema(await file.text()), projectName: undefined }
   if (filename === 'package.json') return parsePackageJson(await file.text())
   if (filename === '.env.example' || filename === '.env.sample' || filename === 'env.example') {
     return parseEnvExample(await file.text())

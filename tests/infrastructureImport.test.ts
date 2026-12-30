@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parseSqlAlchemyModels, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
+import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parseSqlAlchemyModels, parseSqlSchema, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
 import { exportSchema } from '../src/model'
 
 const redact = 'SHOULD_NOT_APPEAR'
@@ -409,4 +409,50 @@ test('ORM schemas are recognized by file name and their tables are saved in the 
   const resources = makeInfrastructureResources(nodes, 'Sample', stack, 'Local')
   assert.match(resources[1].notes, /^Tables: Model0, Model1, /)
   assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
+})
+
+test('SQL schema DDL extracts dialect, CREATE TABLE and REFERENCES table names without comments or literals', async () => {
+  const pgSql = `
+-- CREATE TABLE ignored_comment (id int);
+/* CREATE TABLE ignored_block (id int); */
+CREATE TABLE IF NOT EXISTS public."users" (
+  id BIGSERIAL PRIMARY KEY,
+  secret TEXT DEFAULT '${redact}',
+  org_id INT REFERENCES public.organizations(id)
+);
+CREATE TABLE orders (
+  id SERIAL PRIMARY KEY,
+  user_id INT REFERENCES users(id),
+  payload JSONB
+);
+`
+  const detected = parseSqlSchema(pgSql)
+  assert.deepEqual(detected, {
+    stack: 'SQL',
+    nodes: [{ kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL', tables: ['users', 'orders', 'organizations'] }],
+  })
+  assert.ok(!JSON.stringify(detected).includes(redact))
+  assert.deepEqual(await parsePastedInfrastructure(pgSql), detected)
+  assert.deepEqual(await readInfrastructureFile(new File([pgSql], 'schema.sql')), { ...detected, projectName: undefined })
+
+  const mysqlSql = 'CREATE TABLE `accounts` (id INT AUTO_INCREMENT PRIMARY KEY) ENGINE=InnoDB;'
+  assert.deepEqual(parseSqlSchema(mysqlSql), {
+    stack: 'SQL',
+    nodes: [{ kind: 'database', name: 'MySQL', engine: 'MySQL', tables: ['accounts'] }],
+  })
+
+  const sqliteSql = 'CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT);'
+  assert.deepEqual(parseSqlSchema(sqliteSql), {
+    stack: 'SQL',
+    nodes: [{ kind: 'database', name: 'SQLite', engine: 'SQLite', tables: ['sessions'] }],
+  })
+
+  const genericSql = 'CREATE TABLE items (id INT PRIMARY KEY);'
+  assert.deepEqual(parseSqlSchema(genericSql), {
+    stack: 'SQL',
+    nodes: [{ kind: 'database', name: 'Database', engine: 'Other', tables: ['items'] }],
+  })
+
+  assert.throws(() => parseSqlSchema('SELECT 1;'), { code: 'empty' })
+  assert.throws(() => parseSqlSchema('a'.repeat(infrastructureFileLimit + 1)), { code: 'file-size' })
 })
