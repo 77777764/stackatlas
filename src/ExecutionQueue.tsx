@@ -143,7 +143,7 @@ export function ExecutionQueue({ resources, queueOrder, reorderProject, today, n
     if (!visible.length) return
     setNotice('')
     try {
-      await navigator.clipboard.writeText(formatQueueChecklist(resources, queueOrder, filter, t))
+      await navigator.clipboard.writeText(formatQueueChecklist(visible, queueOrder, filter, t))
       setNotice(t('GitHub checklist copied'))
     } catch {
       setNotice(t('The browser could not copy the GitHub checklist.'))
