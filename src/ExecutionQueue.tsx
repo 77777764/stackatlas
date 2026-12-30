@@ -8,6 +8,7 @@ import { InlineContext, LastTouched } from './ProjectContext'
 import { Badge, EmptyState, KindIcon, kindIcons } from './ui'
 
 import { orderedQueueProjects, queueFilterMatches, queueFilters, queueLane, queueLanes, type QueueFilter } from './queueOrder'
+import { formatQueueChecklist } from './queueChecklist'
 
 type QueueActions = {
   focusCanvas: (resource: Resource) => void
@@ -113,10 +114,16 @@ export function ExecutionQueue({ resources, queueOrder, reorderProject, today, n
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
   const [message, setMessage] = useState('')
+  const [notice, setNotice] = useState('')
   const projects = orderedQueueProjects(resources, queueOrder)
   useEffect(() => {
     if (focus) setFilter('All')
   }, [focus])
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 3000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
 
   const visible = projects.filter((project) => queueFilterMatches(project, filter))
   function clearDrag() {
@@ -126,6 +133,16 @@ export function ExecutionQueue({ resources, queueOrder, reorderProject, today, n
   function canDrop(target: Project) {
     const source = visible.find((project) => project.id === draggedId)
     return !working && source && source.id !== target.id && queueLane(source.status) === queueLane(target.status)
+  }
+  async function copyChecklist() {
+    if (!visible.length) return
+    setNotice('')
+    try {
+      await navigator.clipboard.writeText(formatQueueChecklist(resources, queueOrder, filter, t))
+      setNotice(t('GitHub checklist copied'))
+    } catch {
+      setNotice(t('The browser could not copy the GitHub checklist.'))
+    }
   }
   async function move(sourceId: string, targetId: string) {
     if (working) return
@@ -148,10 +165,14 @@ export function ExecutionQueue({ resources, queueOrder, reorderProject, today, n
     </div>
   </EmptyState></section>
   return <>
-    <div className="queue-filter-row" role="group" aria-label={t('Filter projects')}>
-      {queueFilters.map((choice) => <button className="button" type="button" key={choice} aria-pressed={filter === choice}
-        onClick={() => { clearDrag(); setFilter(choice) }}>{t(choice)} <span className="mono">{projects.filter((project) => queueFilterMatches(project, choice)).length}</span></button>)}
+    <div className="queue-filter-row">
+      <div className="queue-filter-group" role="group" aria-label={t('Filter projects')}>
+        {queueFilters.map((choice) => <button className="button" type="button" key={choice} aria-pressed={filter === choice}
+          onClick={() => { clearDrag(); setFilter(choice) }}>{t(choice)} <span className="mono">{projects.filter((project) => queueFilterMatches(project, choice)).length}</span></button>)}
+      </div>
+      <button className="button" type="button" disabled={!visible.length} onClick={() => void copyChecklist()}><ClipboardCopy size={15} />{t('Copy as GitHub Checklist')}</button>
     </div>
+    {notice && <p role="status" className="empty-inline">{notice}</p>}
     {message && <p role="alert" className="empty-inline">{message}</p>}
     <div className="kanban" data-queue-filter={filter}>
     {queueLanes.map(({ title, statuses }) => {

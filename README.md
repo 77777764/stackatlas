@@ -142,6 +142,7 @@ The interface and the examples are available in **English** and **Brazilian Port
 </details>
 
 Use **Copy handoff note** on an Execution Queue card to copy its status, next step, blockers, and linked stack names as Markdown. The note stays on your clipboard until you share it. Review private project and resource names before pasting it elsewhere.
+**Copy as GitHub Checklist** in the Execution Queue copies the projects in the current filter, in queue order, as a GitHub Flavored Markdown task list grouped by queue status. Each line carries the project name and its next step. Nothing is sent to GitHub until you paste it into an issue yourself.
 
 In a saved project’s **Linked stack** inspector, copy a fenced Mermaid flowchart for a README or a plain-text ASCII tree. Both exports include only the project name and its linked domains, services, and databases. Check those names before sharing the result.
 
