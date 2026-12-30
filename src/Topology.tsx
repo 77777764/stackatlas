@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Background, BackgroundVariant, BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type Edge, type EdgeProps, type EdgeTypes, type Node, type NodeChange, type NodeProps } from '@xyflow/react'
-import { ArrowDown, ArrowRight, ArrowUpRight, ChevronDown, Copy, Crosshair, Download, GitFork, Layers3, List, Magnet, Map as MapIcon, Maximize, Minus, Network, Plus, Redo2, Undo2 } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUpRight, ChevronDown, Copy, Crosshair, Download, GitFork, Layers3, List, Magnet, Map as MapIcon, Maximize, Minus, Network, Plus, Redo2, Search, Undo2, X } from 'lucide-react'
 import { edgeLabel, getStatus, kindLabels, resourceKinds, type Project, type Resource, type ResourceKind, type Status } from './model'
 import { Badge, EmptyState, KindIcon, kindIcons } from './ui'
 import { EndpointHealth } from './EndpointHealth'
@@ -13,6 +13,7 @@ import { formatReadmeSnippet } from './handoff'
 import { canExportPng, defaultExportPadding, makeTopologyMermaid, makeTopologyPng, makeTopologySvg, maxExportPadding, placeEdgeBadge, topologyConnectionPath, type DiagramRect, type MermaidDirection, type PngScale } from './topologyExport'
 import { SNAP_GRID_SIZE, autoLayout, mergePositions, snapPosition, withPositions, type LayoutDirection, type Position as LayoutPosition, type PositionMap } from './layout'
 import { dependencyFocus } from './dependencyFocus'
+import { computeTopologyFilter, toggleHiddenKind } from './topologyFilter'
 
 export type GraphMode = 'graph' | 'list'
 type ExportTheme = 'light' | 'matte'
@@ -261,6 +262,8 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
   const [snapToGridEnabled, setSnapToGridEnabled] = useState(false)
   const [dependencyMode, setDependencyMode] = useState(false)
   const [dependencyAnchor, setDependencyAnchor] = useState<string | null>(null)
+  const [filterQuery, setFilterQuery] = useState('')
+  const [hiddenKinds, setHiddenKinds] = useState<ReadonlySet<ResourceKind>>(() => new Set())
   const [exportPadding, setExportPadding] = useState(defaultExportPadding)
   const [transparent, setTransparent] = useState(false)
   const [exportTheme, setExportTheme] = useState<ExportTheme | 'current'>('current')
@@ -291,8 +294,17 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
   const activeFocus = useMemo(() => mode === 'graph' && dependencyMode && anchor
     ? dependencyFocus(nodes.map((node) => node.id), graphEdges, anchor)
     : null, [mode, dependencyMode, anchor, nodes, graphEdges])
-  const edges = useMemo(() => !activeFocus ? graphEdges : graphEdges.map((edge) => activeFocus.edges.has(edge.id)
-    ? edge : { ...edge, className: 'dependency-dimmed', style: { ...edge.style, opacity: .2 } }), [activeFocus, graphEdges])
+  const activeFilter = useMemo(
+    () => computeTopologyFilter(resources, graphEdges, filterQuery, hiddenKinds),
+    [resources, graphEdges, filterQuery, hiddenKinds],
+  )
+  const edges = useMemo(() => (!activeFocus && !activeFilter) ? graphEdges : graphEdges.map((edge) => {
+    const focusMatch = !activeFocus || activeFocus.edges.has(edge.id)
+    const filterMatch = !activeFilter || activeFilter.matchedEdgeIds.has(edge.id)
+    return (focusMatch && filterMatch)
+      ? edge
+      : { ...edge, className: 'dependency-dimmed', style: { ...edge.style, opacity: .2 } }
+  }), [activeFocus, activeFilter, graphEdges])
   useEffect(() => {
     if (mode !== 'graph' || (dependencyAnchor && !nodes.some((node) => node.id === dependencyAnchor))) {
       setDependencyMode(false)
@@ -308,15 +320,24 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
   }, [])
   const selectedNodes = useMemo(() => {
     const duplicate = { run: duplicateProject, disabled: duplicateDisabled }
-    return withPositions(nodes, positions).map((node) => ({
-      ...node,
-      measured: measurements.get(node.data),
-      selected: node.id === (activeFocus ? anchor : selectedId),
-      className: activeFocus && !activeFocus.nodes.has(node.id) ? 'dependency-dimmed' : undefined,
-      ariaLabel: dependencyMode ? t('Focus dependencies for {name}', { name: node.data.resource.name }) : node.ariaLabel,
-      data: node.data.resource.kind === 'project' ? { ...node.data, duplicate } : node.data,
-    }))
-  }, [nodes, positions, measurements, selectedId, duplicateProject, duplicateDisabled, activeFocus, anchor, dependencyMode, t])
+    return withPositions(nodes, positions).map((node) => {
+      const dimmedByFocus = Boolean(activeFocus && !activeFocus.nodes.has(node.id))
+      const dimmedByFilter = Boolean(activeFilter && !activeFilter.matchedIds.has(node.id))
+      return {
+        ...node,
+        measured: measurements.get(node.data),
+        selected: node.id === (activeFocus ? anchor : selectedId),
+        className: dimmedByFocus || dimmedByFilter ? 'dependency-dimmed' : undefined,
+        ariaLabel: dependencyMode ? t('Focus dependencies for {name}', { name: node.data.resource.name }) : node.ariaLabel,
+        data: node.data.resource.kind === 'project' ? { ...node.data, duplicate } : node.data,
+      }
+    })
+  }, [nodes, positions, measurements, selectedId, duplicateProject, duplicateDisabled, activeFocus, activeFilter, anchor, dependencyMode, t])
+
+  function clearFilters() {
+    setFilterQuery('')
+    setHiddenKinds(new Set())
+  }
 
   function selectNode(resource: Resource) {
     setDependencyAnchor(resource.id)
@@ -473,10 +494,63 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
       </header>
       {exportError && <p className="topology-export-error" role="status">{t(exportError)}</p>}
       {exportNotice && <p className="topology-export-notice" role="status">{t(exportNotice)}</p>}
+      {nodes.length > 0 && (
+        <div className="topology-filter-bar" role="search" aria-label={t('Filter topology nodes')}>
+          <div className="topology-search">
+            <Search size={14} aria-hidden />
+            <input
+              type="search"
+              value={filterQuery}
+              onChange={(event) => setFilterQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && filterQuery) {
+                  event.stopPropagation()
+                  setFilterQuery('')
+                }
+              }}
+              placeholder={t('Filter nodes by name, stack, or notes…')}
+              aria-label={t('Filter topology nodes')}
+            />
+            {filterQuery && (
+              <button
+                type="button"
+                className="topology-search-clear"
+                title={t('Clear filter')}
+                aria-label={t('Clear filter')}
+                onClick={() => setFilterQuery('')}
+              >
+                <X size={13} aria-hidden />
+              </button>
+            )}
+          </div>
+          {activeFilter && (
+            <div className="topology-filter-meta">
+              <span className="mono" role="status">{t('{matched} of {total} shown', { matched: activeFilter.matchedIds.size, total: resources.length })}</span>
+              <button type="button" className="button" onClick={clearFilters}>{t('Clear filters')}</button>
+            </div>
+          )}
+        </div>
+      )}
       <div className="graph-legend" data-view={mode}>
         {resourceKinds.map((kind) => {
           const Icon = kindIcons[kind]
-          return <div key={kind} data-kind={kind}><Icon size={15} aria-hidden /><span>{t(kindLabels[kind].graph)}</span><span className="legend-count mono">{resources.filter((item) => item.kind === kind).length}</span></div>
+          const isHidden = hiddenKinds.has(kind)
+          const layerLabel = t(kindLabels[kind].graph)
+          return (
+            <button
+              key={kind}
+              type="button"
+              data-kind={kind}
+              data-hidden={isHidden || undefined}
+              aria-pressed={!isHidden}
+              aria-label={t('Toggle {layer} layer', { layer: layerLabel })}
+              onClick={() => setHiddenKinds((previous) => toggleHiddenKind(previous, kind))}
+            >
+              <Icon size={15} aria-hidden />
+              <span>{layerLabel}</span>
+              <span className="legend-count mono">{resources.filter((item) => item.kind === kind).length}</span>
+            </button>
+          )
         })}
       </div>
       {nodes.length === 0 && (
@@ -523,9 +597,29 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
         </div>
       )}
       {nodes.length > 0 && mode === 'list' && (
-        <div className="topology-list">
-          {resourceKinds.map((kind) => <TopologyListColumn key={kind} kind={kind} resources={resources} today={today} inspect={inspect} />)}
-        </div>
+        activeFilter && activeFilter.matchedIds.size === 0 ? (
+          <div className="graph-empty">
+            <EmptyState icon={<Search size={22} />} title={t('No resources match the current filter.')}>
+              <div className="empty-actions">
+                <button type="button" className="button" onClick={clearFilters}>{t('Clear filters')}</button>
+              </div>
+            </EmptyState>
+          </div>
+        ) : (
+          <div className="topology-list">
+            {resourceKinds
+              .filter((kind) => !hiddenKinds.has(kind))
+              .map((kind) => (
+                <TopologyListColumn
+                  key={kind}
+                  kind={kind}
+                  resources={activeFilter ? resources.filter((item) => activeFilter.matchedIds.has(item.id)) : resources}
+                  today={today}
+                  inspect={inspect}
+                />
+              ))}
+          </div>
+        )
       )}
     </section>
   )

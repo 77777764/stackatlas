@@ -577,6 +577,13 @@ const portuguese = {
   'Show all renewals': 'Mostrar todas as renovações',
   'Navigate': 'Navegar',
   'Select': 'Selecionar',
+  'Filter topology nodes': 'Filtrar nós da topologia',
+  'Filter nodes by name, stack, or notes…': 'Filtrar nós por nome, stack ou notas…',
+  'Clear filter': 'Limpar filtro',
+  'Clear filters': 'Limpar filtros',
+  '{matched} of {total} shown': '{matched} de {total} visíveis',
+  'Toggle {layer} layer': 'Alternar camada {layer}',
+  'No resources match the current filter.': 'Nenhum recurso corresponde ao filtro atual.',
 } as const
 
 export type Message = keyof typeof portuguese
