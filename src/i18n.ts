@@ -577,6 +577,11 @@ const portuguese = {
   'Show all renewals': 'Mostrar todas as renovações',
   'Navigate': 'Navegar',
   'Select': 'Selecionar',
+  'Node status': 'Status do nó',
+  'None': 'Nenhum',
+  'Planned': 'Planejado',
+  'Deprecated': 'Descontinuado',
+  'Warning': 'Aviso',
 } as const
 
 export type Message = keyof typeof portuguese

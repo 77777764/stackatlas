@@ -14,6 +14,14 @@ const dateSchema = z.iso.date()
 
 export const projectStatuses = ['Synced', 'In progress', 'Paused', 'Critical'] as const
 export const databaseStatuses = ['Healthy', 'Paused', 'Critical'] as const
+export const nodeStatuses = ['active', 'planned', 'deprecated', 'warning'] as const
+export type NodeStatus = (typeof nodeStatuses)[number]
+export const nodeStatusLabels = {
+  active: 'Active',
+  planned: 'Planned',
+  deprecated: 'Deprecated',
+  warning: 'Warning',
+} as const satisfies Record<NodeStatus, string>
 export const engines = ['PostgreSQL', 'Supabase', 'SQLite', 'MongoDB', 'MySQL', 'Redis', 'MariaDB', 'Other'] as const
 export const environments = ['Prod', 'Staging', 'Local'] as const
 export const cycles = ['Monthly', 'Annual'] as const
@@ -28,7 +36,8 @@ const edgeLabelsSchema = z.array(z.strictObject({
   targetId: idSchema,
   label: z.string().trim().min(1).max(edgeLabelLimit).regex(/^[^\u0000-\u001f\u007f]+$/),
 })).optional()
-const commonFields = { id: idSchema, name: nameSchema, notes: notesSchema, edgeLabels: edgeLabelsSchema }
+const nodeStatusSchema = z.enum(nodeStatuses).optional()
+const commonFields = { id: idSchema, name: nameSchema, notes: notesSchema, edgeLabels: edgeLabelsSchema, nodeStatus: nodeStatusSchema }
 const linkIds = z.array(idSchema)
 const repositorySchema = z.string().trim().max(500).refine((value) => {
   if (!value) return true

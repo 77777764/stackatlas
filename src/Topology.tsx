@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Background, BackgroundVariant, BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type Edge, type EdgeProps, type EdgeTypes, type Node, type NodeChange, type NodeProps } from '@xyflow/react'
 import { ArrowDown, ArrowRight, ArrowUpRight, ChevronDown, Copy, Crosshair, Download, GitFork, Layers3, List, Magnet, Map as MapIcon, Maximize, Minus, Network, Plus, Redo2, Undo2 } from 'lucide-react'
-import { edgeLabel, getStatus, kindLabels, resourceKinds, type Project, type Resource, type ResourceKind, type Status } from './model'
+import { edgeLabel, getStatus, kindLabels, nodeStatusLabels, resourceKinds, type Project, type Resource, type ResourceKind, type Status } from './model'
 import { Badge, EmptyState, KindIcon, kindIcons } from './ui'
 import { EndpointHealth } from './EndpointHealth'
 import { displayChoice, type Message, type Translator } from './i18n'
@@ -47,6 +47,12 @@ function readPalette(theme?: ExportTheme): Parameters<typeof makeTopologySvg>[2]
     canvas: readColor('canvas'), surface: readColor('surface'), border: readColor('strong-border'),
     text: readColor('text'), muted: readColor('muted'),
     kinds: Object.fromEntries(resourceKinds.map((kind) => [kind, { tone: readColor(`${kind}-tone`), edge: readColor(`${kind}-edge`) }])) as Parameters<typeof makeTopologySvg>[2]['kinds'],
+    nodeStatuses: {
+      active: readColor('success'),
+      planned: readColor('progress'),
+      warning: readColor('warning'),
+      deprecated: readColor('muted'),
+    },
   }
   probe.remove()
   return palette
@@ -58,7 +64,7 @@ const GraphNode = memo(function GraphNode({ data }: NodeProps<ResourceNode>) {
   const subtitle = resourceSubtitle(resource, t, money)
   const nextStep = resource.kind === 'project' && demoText(resource.id, resource.nextSteps, t)
   return (
-    <div className="graph-node" data-kind={resource.kind}>
+    <div className="graph-node" data-kind={resource.kind} data-node-status={resource.nodeStatus}>
       {incoming && <Handle type="target" position={Position.Left} />}
       <div className="node-title">
         <KindIcon kind={resource.kind} />
@@ -85,7 +91,15 @@ const GraphNode = memo(function GraphNode({ data }: NodeProps<ResourceNode>) {
           </button>
         )}
       </div>
-      <Badge status={status} />
+      <div className="node-badges">
+        <Badge status={status} />
+        {resource.nodeStatus && (
+          <span className="node-status-badge" data-node-status={resource.nodeStatus} title={t(nodeStatusLabels[resource.nodeStatus])}>
+            <span className="node-status-dot" aria-hidden />
+            {t(nodeStatusLabels[resource.nodeStatus])}
+          </span>
+        )}
+      </div>
       <EndpointHealth resource={resource} />
       {nextStep && <div className="node-next-step" title={nextStep}>{nextStep}</div>}
       {outgoing && <Handle type="source" position={Position.Right} />}
@@ -403,6 +417,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
       const palette = readPalette(exportTheme === 'current' ? undefined : exportTheme)
       const graph = makeTopologySvg(selectedNodes.map(({ id, position, data: { resource, status } }) => ({
         id, ...position, kind: resource.kind, name: resource.name, subtitle: resourceSubtitle(resource, t, money), status: t(status),
+        ...(resource.nodeStatus ? { nodeStatus: resource.nodeStatus } : {}),
       })), edges, palette, { padding: exportPadding, transparent: format !== 'html' && transparent })
       if (!graph) return
       if (exportMenu.current) exportMenu.current.open = false
