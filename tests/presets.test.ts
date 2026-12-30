@@ -17,6 +17,8 @@ test('starter presets keep the curated templates alongside the new examples', ()
     'LLM / RAG App',
     'Portfolio + Edge Functions',
     'Background Jobs',
+    'Microservices',
+    'Freelance Client Handover',
   ])
   const indie = presets.find((p) => p.label === 'Indie SaaS')
   assert.ok(indie)
@@ -135,4 +137,17 @@ test('the picker summary counts resources and spreads yearly costs over the mont
   assert.deepEqual(summary('Self-Hosted Homelab'), { count: 5, monthly: 6, tags: ['Docker Compose'] })
   assert.equal(summary('Multi-Env App').count, 7)
   assert.equal(summary('LLM / RAG App').count, 8)
+  assert.equal(summary('Microservices').count, 10)
+  assert.deepEqual(summary('Freelance Client Handover'), { count: 7, monthly: 93.25, tags: ['React', 'Node.js API'] })
+})
+
+test('Freelance Client Handover tracks the domain and every bill for renewals', () => {
+  const handover = presets.find((p) => p.label === 'Freelance Client Handover')
+  assert.ok(handover)
+  const resources = makePreset(handover, t as never, new Date(2026, 0, 1, 12))
+  const domain = resources.find((r) => r.kind === 'domain')
+  const bills = resources.filter((r) => r.kind === 'subscription')
+  assert.equal(domain?.expiresOn, '2026-04-01')
+  assert.deepEqual(bills.map((r) => [r.name, r.billsOn]), [['Client hosting', '2026-01-31'], ['Maintenance retainer', '2026-01-31']])
+  assert.ok(resources.every((r) => r.notes === 'Example only. Replace with your own details.'))
 })
