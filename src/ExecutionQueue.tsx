@@ -7,7 +7,7 @@ import { usePreferences } from './preferences'
 import { InlineContext, LastTouched } from './ProjectContext'
 import { Badge, EmptyState, KindIcon, kindIcons } from './ui'
 
-import { orderedQueueProjects, queueFilterMatches, queueFilters, queueLane, queueLanes, type QueueFilter } from './queueOrder'
+import { activityFilterMatches, activityFilters, daysUntouched, needsStaleBadge, orderedQueueProjects, queueFilterMatches, queueFilters, queueLane, queueLanes, type ActivityFilter, type QueueFilter } from './queueOrder'
 
 type QueueActions = {
   focusCanvas: (resource: Resource) => void
@@ -59,7 +59,9 @@ function ProjectCard({ project, resources, now, today, focus, actions, order }: 
   return <article ref={card} tabIndex={-1} data-focused={Boolean(focus)} className="inventory-card project-card" aria-label={project.name}
     data-queue-dragging={order.dragging} data-queue-drop-target={order.target}
     onDragOver={order.over} onDrop={order.drop} onDragLeave={order.leave}>
-    <div className="project-status"><Badge status={getStatus(project, today)} /><LastTouched project={project} now={now} /></div>
+    <div className="project-status"><Badge status={getStatus(project, today)} />
+      {needsStaleBadge(project, now) && <span className="badge" data-tone="warning">{t('Untouched for {days} days', { days: daysUntouched(project, now)! })}</span>}
+      <LastTouched project={project} now={now} /></div>
     <div className="queue-order-controls">
       <span className="queue-drag-handle" draggable={!order.busy} aria-hidden="true" title={t('Drag to reorder')} onDragStart={order.start} onDragEnd={order.end}><GripVertical size={16} /></span>
       <button type="button" className="icon-button queue-move-button" aria-label={t('Move {name} up', { name: project.name })} aria-disabled={order.busy || !order.up} onClick={() => { if (!order.busy) order.up?.() }}><ArrowUp size={15} aria-hidden /></button>
@@ -109,16 +111,19 @@ export function ExecutionQueue({ resources, queueOrder, reorderProject, today, n
 }) {
   const { t } = usePreferences()
   const [filter, setFilter] = useState<QueueFilter>('All')
+  const [activity, setActivity] = useState<ActivityFilter>('All')
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
   const [message, setMessage] = useState('')
   const projects = orderedQueueProjects(resources, queueOrder)
   useEffect(() => {
-    if (focus) setFilter('All')
+    if (!focus) return
+    setFilter('All')
+    setActivity('All')
   }, [focus])
 
-  const visible = projects.filter((project) => queueFilterMatches(project, filter))
+  const visible = projects.filter((project) => queueFilterMatches(project, filter) && activityFilterMatches(project, activity, now))
   function clearDrag() {
     setDraggedId(null)
     setDropTarget(null)
@@ -150,8 +155,13 @@ export function ExecutionQueue({ resources, queueOrder, reorderProject, today, n
   return <>
     <div className="queue-filter-row" role="group" aria-label={t('Filter projects')}>
       {queueFilters.map((choice) => <button className="button" type="button" key={choice} aria-pressed={filter === choice}
-        onClick={() => { clearDrag(); setFilter(choice) }}>{t(choice)} <span className="mono">{projects.filter((project) => queueFilterMatches(project, choice)).length}</span></button>)}
+        onClick={() => { clearDrag(); setFilter(choice) }}>{t(choice)} <span className="mono">{projects.filter((project) => queueFilterMatches(project, choice) && activityFilterMatches(project, activity, now)).length}</span></button>)}
     </div>
+    <div className="queue-filter-row" role="group" aria-label={t('Filter by last activity')}>
+      {activityFilters.map((choice) => <button className="button" type="button" key={choice} aria-pressed={activity === choice}
+        onClick={() => { clearDrag(); setActivity(choice) }}>{t(choice)} <span className="mono">{projects.filter((project) => queueFilterMatches(project, filter) && activityFilterMatches(project, choice, now)).length}</span></button>)}
+    </div>
+    {activity !== 'All' && !visible.length && <p role="status" className="empty-inline">{t('No projects match these filters.')}</p>}
     {message && <p role="alert" className="empty-inline">{message}</p>}
     <div className="kanban" data-queue-filter={filter}>
     {queueLanes.map(({ title, statuses }) => {

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { makeResource, type Project, type Resource } from '../src/model'
-import { moveQueueOrder, orderedQueueProjects, queueFilterMatches } from '../src/queueOrder'
+import { activityFilterMatches, activityFilters, daysUntouched, moveQueueOrder, needsStaleBadge, orderedQueueProjects, queueFilterMatches } from '../src/queueOrder'
 
 const project = (id: string, status: Project['status'], updatedAt: string) =>
   ({ ...makeResource('project', '2026-12-27'), id, name: id, status, updatedAt } as Project)
@@ -43,4 +43,32 @@ test('move rejects removed IDs, self drops and cross-lane changes; unrelated edi
   const newer = fixtures.map(p => p.id === 'active-new' ? { ...p, updatedAt: '2026-12-28T00:00:00.000Z' } : p)
   newer.push(project('new', 'In progress', '2026-12-29T00:00:00.000Z'))
   assert.deepEqual(ids(newer, moved).filter(id=>id.startsWith('active')||id==='new'), ['active-old','active-new','new'])
+})
+
+const now = new Date(2026, 11, 27, 9, 0).getTime()
+const day = 86_400_000
+const touched = (age: number) => project('p', 'In progress', new Date(now - age).toISOString())
+const matching = (item: Project) => activityFilters.filter((filter) => activityFilterMatches(item, filter, now))
+
+test('activity filters sort projects by the time since they were last touched', () => {
+  assert.deepEqual(matching(touched(0)), ['All', 'Active today'])
+  assert.deepEqual(matching(touched(9 * 3_600_000)), ['All', 'Active today'])
+  assert.deepEqual(matching(touched(9 * 3_600_000 + 1)), ['All'], 'yesterday, although less than a day ago')
+  assert.deepEqual(matching(touched(7 * day)), ['All'])
+  assert.deepEqual(matching(touched(7 * day + 1)), ['All', 'Stale (>7d)'])
+  assert.deepEqual(matching(touched(30 * day)), ['All', 'Stale (>7d)'])
+  assert.deepEqual(matching(touched(30 * day + 1)), ['All', 'Stale (>7d)', 'Paused (>30d)'])
+})
+
+test('projects untouched for more than 14 days get a badge', () => {
+  assert.equal(needsStaleBadge(touched(14 * day), now), false)
+  assert.equal(needsStaleBadge(touched(14 * day + 1), now), true)
+  assert.equal(daysUntouched(touched(20 * day + 1), now), 20)
+})
+
+test('projects without a recorded activity only match All and get no badge', () => {
+  const item = { ...touched(0), updatedAt: undefined }
+  assert.deepEqual(matching(item), ['All'])
+  assert.equal(needsStaleBadge(item, now), false)
+  assert.equal(daysUntouched(item, now), null)
 })

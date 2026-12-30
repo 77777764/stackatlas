@@ -1,4 +1,4 @@
-import { byRecentActivity, type Project, type Resource } from './model'
+import { byRecentActivity, localDate, type Project, type Resource } from './model'
 
 export const queueLanes = [
   { title: 'Active / In progress', statuses: ['In progress'] },
@@ -11,6 +11,31 @@ export type QueueFilter = typeof queueFilters[number]
 
 export function queueFilterMatches(project: Project, filter: QueueFilter) {
   return filter === 'All' || project.status === ({ Active: 'In progress', Paused: 'Paused', Blocked: 'Critical' } as const)[filter]
+}
+
+export const activityFilters = ['All', 'Active today', 'Stale (>7d)', 'Paused (>30d)'] as const
+export type ActivityFilter = typeof activityFilters[number]
+
+const dayInMs = 86_400_000
+export const staleBadgeDays = 14
+
+/** Full days since the project was last touched, or null when no activity is recorded. */
+export function daysUntouched(project: Project, now: number) {
+  return project.updatedAt ? Math.max(0, Math.floor((now - Date.parse(project.updatedAt)) / dayInMs)) : null
+}
+
+function untouchedLongerThan(project: Project, days: number, now: number) {
+  return Boolean(project.updatedAt) && now - Date.parse(project.updatedAt!) > days * dayInMs
+}
+
+export function activityFilterMatches(project: Project, filter: ActivityFilter, now: number) {
+  if (filter === 'All') return true
+  if (filter === 'Active today') return Boolean(project.updatedAt) && localDate(new Date(project.updatedAt!)) === localDate(new Date(now))
+  return untouchedLongerThan(project, filter === 'Stale (>7d)' ? 7 : 30, now)
+}
+
+export function needsStaleBadge(project: Project, now: number) {
+  return untouchedLongerThan(project, staleBadgeDays, now)
 }
 
 export function queueLane(status: Project['status']) {
