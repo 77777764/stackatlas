@@ -7,7 +7,8 @@ import { usePreferences } from './preferences'
 import { InlineContext, LastTouched } from './ProjectContext'
 import { Badge, EmptyState, KindIcon, kindIcons } from './ui'
 
-import { orderedQueueProjects, queueFilterMatches, queueFilters, queueLane, queueLanes, type QueueFilter } from './queueOrder'
+import { formatQueueChecklist } from './queueChecklist'
+import { activityFilterMatches, activityFilters, daysUntouched, needsStaleBadge, orderedQueueProjects, queueFilterMatches, queueFilters, queueLane, queueLanes, type ActivityFilter, type QueueFilter } from './queueOrder'
 
 type QueueActions = {
   focusCanvas: (resource: Resource) => void
@@ -59,7 +60,9 @@ function ProjectCard({ project, resources, now, today, focus, actions, order }: 
   return <article ref={card} tabIndex={-1} data-focused={Boolean(focus)} className="inventory-card project-card" aria-label={project.name}
     data-queue-dragging={order.dragging} data-queue-drop-target={order.target}
     onDragOver={order.over} onDrop={order.drop} onDragLeave={order.leave}>
-    <div className="project-status"><Badge status={getStatus(project, today)} /><LastTouched project={project} now={now} /></div>
+    <div className="project-status"><Badge status={getStatus(project, today)} />
+      {needsStaleBadge(project, now) && <span className="badge" data-tone="warning">{t('Untouched for {days} days', { days: daysUntouched(project, now)! })}</span>}
+      <LastTouched project={project} now={now} /></div>
     <div className="queue-order-controls">
       <span className="queue-drag-handle" draggable={!order.busy} aria-hidden="true" title={t('Drag to reorder')} onDragStart={order.start} onDragEnd={order.end}><GripVertical size={16} /></span>
       <button type="button" className="icon-button queue-move-button" aria-label={t('Move {name} up', { name: project.name })} aria-disabled={order.busy || !order.up} onClick={() => { if (!order.busy) order.up?.() }}><ArrowUp size={15} aria-hidden /></button>
@@ -109,16 +112,25 @@ export function ExecutionQueue({ resources, queueOrder, reorderProject, today, n
 }) {
   const { t } = usePreferences()
   const [filter, setFilter] = useState<QueueFilter>('All')
+  const [activity, setActivity] = useState<ActivityFilter>('All')
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
   const [message, setMessage] = useState('')
+  const [notice, setNotice] = useState('')
   const projects = orderedQueueProjects(resources, queueOrder)
   useEffect(() => {
-    if (focus) setFilter('All')
+    if (!focus) return
+    setFilter('All')
+    setActivity('All')
   }, [focus])
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 3000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
 
-  const visible = projects.filter((project) => queueFilterMatches(project, filter))
+  const visible = projects.filter((project) => queueFilterMatches(project, filter) && activityFilterMatches(project, activity, now))
   function clearDrag() {
     setDraggedId(null)
     setDropTarget(null)
@@ -126,6 +138,16 @@ export function ExecutionQueue({ resources, queueOrder, reorderProject, today, n
   function canDrop(target: Project) {
     const source = visible.find((project) => project.id === draggedId)
     return !working && source && source.id !== target.id && queueLane(source.status) === queueLane(target.status)
+  }
+  async function copyChecklist() {
+    if (!visible.length) return
+    setNotice('')
+    try {
+      await navigator.clipboard.writeText(formatQueueChecklist(visible, queueOrder, filter, t))
+      setNotice(t('GitHub checklist copied'))
+    } catch {
+      setNotice(t('The browser could not copy the GitHub checklist.'))
+    }
   }
   async function move(sourceId: string, targetId: string) {
     if (working) return
@@ -148,15 +170,23 @@ export function ExecutionQueue({ resources, queueOrder, reorderProject, today, n
     </div>
   </EmptyState></section>
   return <>
-    <div className="queue-filter-row" role="group" aria-label={t('Filter projects')}>
-      {queueFilters.map((choice) => <button className="button" type="button" key={choice} aria-pressed={filter === choice}
-        onClick={() => { clearDrag(); setFilter(choice) }}>{t(choice)} <span className="mono">{projects.filter((project) => queueFilterMatches(project, choice)).length}</span></button>)}
+    <div className="queue-filter-row">
+      <div className="queue-filter-group" role="group" aria-label={t('Filter projects')}>
+        {queueFilters.map((choice) => <button className="button" type="button" key={choice} aria-pressed={filter === choice}
+          onClick={() => { clearDrag(); setFilter(choice) }}>{t(choice)} <span className="mono">{projects.filter((project) => queueFilterMatches(project, choice) && activityFilterMatches(project, activity, now)).length}</span></button>)}
+      </div>
+      <button className="button" type="button" disabled={!visible.length} onClick={() => void copyChecklist()}><ClipboardCopy size={15} />{t('Copy as GitHub Checklist')}</button>
     </div>
+    <div className="queue-filter-row" role="group" aria-label={t('Filter by last activity')}>
+      {activityFilters.map((choice) => <button className="button" type="button" key={choice} aria-pressed={activity === choice}
+        onClick={() => { clearDrag(); setActivity(choice) }}>{t(choice)} <span className="mono">{projects.filter((project) => queueFilterMatches(project, filter) && activityFilterMatches(project, choice, now)).length}</span></button>)}
+    </div>
+    {notice && <p role="status" className="empty-inline">{notice}</p>}
     {message && <p role="alert" className="empty-inline">{message}</p>}
     <div className="kanban" data-queue-filter={filter}>
     {queueLanes.map(({ title, statuses }) => {
       const items = visible.filter((project) => statuses.some((status) => status === project.status))
-      if (filter !== 'All' && !items.length) return null
+      if ((filter !== 'All' || activity !== 'All') && !items.length) return null
       return <section className="panel kanban-column" key={title}>
         <header className="panel-header"><h2>{t(title)}</h2><span className="panel-count mono">{items.length}</span></header>
         <div className="kanban-cards">
@@ -195,7 +225,7 @@ export function ExecutionQueue({ resources, queueOrder, reorderProject, today, n
         </div>
       </section>
     })}
-    {!visible.length && <p className="empty-inline">{t('No projects match this filter.')}</p>}
+    {!visible.length && <p role="status" className="empty-inline">{activity === 'All' ? t('No projects match this filter.') : t('No projects match these filters.')}</p>}
   </div>
   </>
 }

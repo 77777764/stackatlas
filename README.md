@@ -104,7 +104,7 @@ The importer reads declarations locally and does not run Docker, Compose or Terr
 
 ### Localized Starter Workspace Templates
 
-Open **Load Starter Template** (or **Workspace templates**) and select **Indie SaaS** (Next.js + Postgres + Vercel), **Self-Hosted Homelab**, **Multi-Env App** (linked staging and production resources), **Self-Hosted Docker Stack**, **IoT / Embedded Pipeline**, **SaaS with Payments** (Next.js + Supabase + Stripe), **LLM / RAG App**, **Portfolio + Edge Functions**, or **Background Jobs**. The list shows the number of resources, the monthly cost and the stack of each preset. **Add to workspace** adds a project with a next step and linked infrastructure in one click. Templates are available in English and Brazilian Portuguese and add records alongside your existing workspace data in IndexedDB. **Open as new workspace** starts with the template alone and asks for confirmation if the workspace already contains resources. The example costs are illustrative.
+Open **Load Starter Template** (or **Workspace templates**) and select **Indie SaaS** (Next.js + Postgres + Vercel), **Self-Hosted Homelab**, **Multi-Env App** (linked staging and production resources), **Self-Hosted Docker Stack**, **IoT / Embedded Pipeline**, **SaaS with Payments** (Next.js + Supabase + Stripe), **LLM / RAG App**, **Portfolio + Edge Functions**, **Background Jobs**, **Microservices** (a gateway with four linked services), or **Freelance Client Handover** (app, domain and renewals to hand over). The list shows the number of resources, the monthly cost and the stack of each preset. **Add to workspace** adds a project with a next step and linked infrastructure in one click. Templates are available in English and Brazilian Portuguese and add records alongside your existing workspace data in IndexedDB. **Open as new workspace** starts with the template alone and asks for confirmation if the workspace already contains resources. The example costs are illustrative.
 
 Your workspace starts empty. Use **Add project** to add your own data, **Load Starter Template** to add a curated starter stack, or **Load Demo Stack** to explore three sample projects and their linked resources. The starter selector appears when the workspace or canvas is empty. Loading the demo asks for confirmation if the workspace already contains resources. **Reset** clears the workspace, and it stays empty on reload.
 
@@ -142,6 +142,7 @@ The interface and the examples are available in **English** and **Brazilian Port
 </details>
 
 Use **Copy handoff note** on an Execution Queue card to copy its status, next step, blockers, and linked stack names as Markdown. The note stays on your clipboard until you share it. Review private project and resource names before pasting it elsewhere.
+**Copy as GitHub Checklist** in the Execution Queue copies the projects in the current filter, in queue order, as a GitHub Flavored Markdown task list grouped by queue status. Each line carries the project name and its next step. Nothing is sent to GitHub until you paste it into an issue yourself.
 
 In a saved project’s **Linked stack** inspector, copy a fenced Mermaid flowchart for a README or a plain-text ASCII tree. Both exports include only the project name and its linked domains, services, and databases. Check those names before sharing the result.
 

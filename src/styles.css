@@ -378,6 +378,7 @@ table tbody tr:hover { background: var(--surface-raised); }
 .resource-link:hover { color: var(--accent); text-decoration: underline; }
 
 .queue-filter-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.queue-filter-group { display: flex; flex-wrap: wrap; gap: 6px; }
 .queue-filter-row .button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .queue-filter-row .mono { opacity: .75; }
 .queue-order-controls { display: flex; align-items: center; gap: 5px; justify-content: flex-end; }
