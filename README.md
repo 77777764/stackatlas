@@ -164,7 +164,7 @@ Each browser origin holds its own workspace. Reuse the same localhost port, or e
 
 [StackAtlas Workspace Check](https://github.com/marketplace/actions/stackatlas-workspace-check) validates a workspace backup, warns about upcoming domain renewals and unlinked recurring costs, and writes a GitHub Step Summary.
 
-Export a backup, name it `stackatlas-workspace.json`, and provide it in the runner's checkout. For backups with nameservers, SSL dates, or missing registrars, use the validator in this checkout. It also warns about SSL expiry using `--warn-days` (30 by default). The `@v0.7.0` example below supports earlier backups, including those in BRL, EUR, or GBP. Workflows pinned to `@v0.4.0` can validate USD exports. Workflows pinned to `@v0.2.0` support backups from that version.
+Export a backup, name it `stackatlas-workspace.json`, and provide it in the runner's checkout. For backups with nameservers, SSL dates, or missing registrars, use the validator in this checkout. It also warns about SSL expiry using `--warn-days` (30 by default). The `@v0.8.0` example below supports earlier backups, including those in BRL, EUR, or GBP. Workflows pinned to `@v0.4.0` can validate USD exports. Workflows pinned to `@v0.2.0` support backups from that version.
 
 ```yaml
 name: StackAtlas check
@@ -177,7 +177,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: brunnojob/stackatlas@v0.7.0
+      - uses: brunnojob/stackatlas@v0.8.0
         with:
           workspace: stackatlas-workspace.json
           warn-days: '30'
