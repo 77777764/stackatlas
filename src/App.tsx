@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowDownToLine, ArrowLeftRight, ArrowUpRight, ArrowUpToLine, CalendarDays, Check, ClipboardPaste, ChevronDown, ChevronRight, Database, FlaskConical, FolderKanban, HardDrive, Keyboard, Languages, Link2, Network, Plus, QrCode, RotateCcw, Search, SunMoon } from 'lucide-react'
-import { appendWorkspaceResources, deleteResource, duplicateProject, initializeWorkspace, observeResourceChanges, readWorkspace, replaceWorkspace, restoreResourceSnapshot, reorderQueueProject, restoreBackup, saveResource, setMonthlyCap, setWorkspaceCurrency } from './storage'
+import { appendWorkspaceResources, deleteResource, duplicateProject, duplicateResource, initializeWorkspace, observeResourceChanges, readWorkspace, replaceWorkspace, restoreResourceSnapshot, reorderQueueProject, restoreBackup, saveResource, setMonthlyCap, setWorkspaceCurrency } from './storage'
 import { defaultCurrency, kindLabels, localDate, makeResource, resourceKinds, type Currency, type Project, type Resource, type ResourceKind } from './model'
 import { makeDemo } from './demo'
 import { makePreset, presets, presetSummary } from './presets'
@@ -634,6 +634,21 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
     }
   }, [busy, ready, t, view])
 
+  const handleDuplicateResource = useCallback(async (resource: Resource, offsetPosition: { x: number; y: number }) => {
+    if (!ready || busy) return
+    setBusy(true)
+    try {
+      const cloned = await duplicateResource(resource.id, t(' (Copy)'))
+      updatePositions((previous) => new Map(previous).set(cloned.id, offsetPosition), true)
+      setViewFocus({ view: 'topology', id: cloned.id })
+      setToast({ message: resource.kind === 'project' ? 'Project duplicated' : 'Resource duplicated' })
+    } catch {
+      setToast({ message: 'The browser could not update this workspace.', error: true })
+    } finally {
+      setBusy(false)
+    }
+  }, [busy, ready, t])
+
   const create = (kind: ResourceKind) => { if (ready) setSelection({ resource: makeResource(kind, today), existing: false }) }
   const inspect = (resource: Resource) => {
     if (viewFocus?.id !== resource.id) setViewFocus(null)
@@ -653,6 +668,18 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
     switch (action) {
       case 'new-project':
         create('project')
+        break
+      case 'new-domain':
+        create('domain')
+        break
+      case 'new-database':
+        create('database')
+        break
+      case 'new-service':
+        create('service')
+        break
+      case 'new-subscription':
+        create('subscription')
         break
       case 'export-json':
         exportWorkspace(resources, currency)
@@ -783,7 +810,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
           {!ready && (query?.error || initializationError) && <div className="panel notice" role="alert">{t('IndexedDB could not open. Check your browser’s site storage settings and reload.')}</div>}
           {ready && view === 'topology' && <>
             <Topology {...screenProps} mode={canvasFocus ? 'graph' : graphMode} setMode={changeMode} create={create}
-              duplicateProject={handleDuplicateProject} duplicateDisabled={busy}
+              duplicateProject={handleDuplicateProject} duplicateResource={handleDuplicateResource} duplicateDisabled={busy}
               focus={canvasFocus} selectedId={selection?.existing ? selection.resource.id : canvasFocus?.id}
               positions={positions} updatePositions={updatePositions} dragging={dragging} beginDrag={beginDrag} finishDrag={finishDrag}
               canUndo={canSearch && !dragging && canvasJournal.past.length > 0} canRedo={canSearch && !dragging && canvasJournal.future.length > 0}
@@ -824,6 +851,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
         <dl className="shortcut-guide">
           {shortcutGuide.map(({ key, label }) => <div key={key}><dt><kbd className="kbd mono">{key}</kbd></dt><dd>{t(label)}</dd></div>)}
           <div><dt><kbd className="kbd mono">⌘/Ctrl+K</kbd></dt><dd>{t('Quick search')}</dd></div>
+          <div><dt><kbd className="kbd mono">⌘/Ctrl+D</kbd></dt><dd>{t('Duplicate selected node')}</dd></div>
         </dl>
       </Modal>}
       {showTemplates && <Modal close={() => { if (!busy) setShowTemplates(false) }} labelledBy="template-heading">

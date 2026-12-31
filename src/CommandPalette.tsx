@@ -6,7 +6,15 @@ import { usePreferences } from './preferences'
 import { CloseButton, KindIcon, Modal } from './ui'
 import { rankItems, resolvePaletteKey } from './commandPaletteLogic'
 
-export type CommandAction = 'new-project' | 'export-json' | 'toggle-theme' | 'filter-expiring'
+export type CommandAction =
+  | 'new-project'
+  | 'new-domain'
+  | 'new-database'
+  | 'new-service'
+  | 'new-subscription'
+  | 'export-json'
+  | 'toggle-theme'
+  | 'filter-expiring'
 
 type ActionItem = {
   key: string
@@ -81,6 +89,46 @@ export default function CommandPalette({ resources, onClose, onSelectQueue, onSe
       domain: '',
       keywords: [t('New project'), t('Add project'), 'create'],
       action: 'new-project',
+      icon: Plus,
+    },
+    {
+      key: 'action:new-domain',
+      category: 'Actions',
+      name: t('New Domain'),
+      type: t('Create a domain and open its editor.'),
+      domain: '',
+      keywords: [t('Add domain'), 'domain', 'create'],
+      action: 'new-domain',
+      icon: Plus,
+    },
+    {
+      key: 'action:new-database',
+      category: 'Actions',
+      name: t('New Database'),
+      type: t('Create a database and open its editor.'),
+      domain: '',
+      keywords: [t('Add database'), 'database', 'postgres', 'sql', 'create'],
+      action: 'new-database',
+      icon: Plus,
+    },
+    {
+      key: 'action:new-service',
+      category: 'Actions',
+      name: t('New Service'),
+      type: t('Create a service and open its editor.'),
+      domain: '',
+      keywords: [t('Add service'), 'service', 'api', 'worker', 'create'],
+      action: 'new-service',
+      icon: Plus,
+    },
+    {
+      key: 'action:new-subscription',
+      category: 'Actions',
+      name: t('New Subscription'),
+      type: t('Create a subscription and open its editor.'),
+      domain: '',
+      keywords: [t('Add subscription'), 'subscription', 'saas', 'create'],
+      action: 'new-subscription',
       icon: Plus,
     },
     {

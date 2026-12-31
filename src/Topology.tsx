@@ -231,7 +231,7 @@ function GraphControls({ focus, showMinimap, toggleMinimap, badges }: {
   )
 }
 
-export function Topology({ resources, today, mode, setMode, inspect, create, duplicateProject, duplicateDisabled, focus, selectedId, positions, updatePositions, dragging, beginDrag, finishDrag, canUndo, canRedo, undo, redo, loadStarterTemplate }: {
+export function Topology({ resources, today, mode, setMode, inspect, create, duplicateProject, duplicateResource, duplicateDisabled, focus, selectedId, positions, updatePositions, dragging, beginDrag, finishDrag, canUndo, canRedo, undo, redo, loadStarterTemplate }: {
   resources: Resource[]
   today: string
   mode: GraphMode
@@ -239,6 +239,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
   inspect: (resource: Resource) => void
   create: (kind: ResourceKind) => void
   duplicateProject: (project: Project) => void
+  duplicateResource?: (resource: Resource, offsetPosition: LayoutPosition) => void
   duplicateDisabled: boolean
   focus: { id: string } | null
   selectedId?: string
@@ -374,14 +375,26 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
   useEffect(() => {
     if (mode !== 'graph') return
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && dependencyMode && !document.querySelector('dialog[open]')) {
+      if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return
+      if (event.key === 'Escape' && dependencyMode) {
         clearDependencyFocus()
         return
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && !event.repeat && event.key.toLowerCase() === 'd') {
+        if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]')) return
+        if (duplicateDisabled || !duplicateResource || !anchor) return
+        const targetNode = selectedNodes.find((node) => node.id === anchor)
+        if (!targetNode) return
+        event.preventDefault()
+        duplicateResource(targetNode.data.resource, {
+          x: targetNode.position.x + 40,
+          y: targetNode.position.y + 40,
+        })
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [mode, dependencyMode])
+  }, [mode, dependencyMode, duplicateDisabled, duplicateResource, anchor, selectedNodes])
   async function copyDiagram(format: 'mermaid' | 'readme') {
     setExportError(null)
     setExportNotice(null)
