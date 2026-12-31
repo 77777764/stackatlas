@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { makeResource, type Database, type Service } from './model'
+import { makeResource, resourceNameLimit, resourceSchema, type Domain, type Project, type Database, type Service } from './model'
 import { cloneResource } from './duplicateResource'
 import { rankItems } from './commandPaletteLogic'
 
@@ -28,7 +28,7 @@ test('cloneResource clones a service node with metadata intact and deduplicates 
   assert.equal(secondClone.name, 'Auth Worker (Copy) 2')
 })
 
-test('cloneResource clones database and domain nodes preserving all metadata fields', () => {
+test('cloneResource clones database nodes preserving all metadata fields', () => {
   const base = makeResource('database', '2026-12-31') as Database
   const database: Database = {
     ...base,
@@ -51,4 +51,44 @@ test('rankItems surfaces quick-add resource type actions in command palette sear
   ]
   const matches = rankItems(actions, 'database')
   assert.equal(matches[0]?.name, 'New Database')
+})
+
+test('domain copies keep DNS-valid, distinct hostnames and renewal metadata', () => {
+  const domain = {
+    ...makeResource('domain', '2026-12-31') as Domain,
+    name: 'a'.repeat(63) + '.example.com', registrar: 'Demo', annualCost: 12,
+  }
+  const first = cloneResource(domain, [domain], ' (Cópia)')
+  const second = cloneResource(domain, [domain, first], ' (Cópia)')
+  for (const clone of [first, second]) {
+    resourceSchema.parse(clone)
+    assert.ok(clone.name.endsWith('.example'))
+    assert.deepEqual(clone, { ...domain, id: clone.id, name: clone.name })
+  }
+  assert.notEqual(first.name, second.name)
+})
+
+test('numbered names at the limit preserve whole Unicode characters', () => {
+  const service = {
+    ...makeResource('service', '2026-12-31') as Service,
+    name: 'a'.repeat(112) + '🚀abcdef',
+  }
+  const first = cloneResource(service, [service], ' (Copy)')
+  const second = cloneResource(service, [service, first], ' (Copy)')
+  for (const clone of [first, second]) {
+    resourceSchema.parse(clone)
+    assert.ok(clone.name.length <= resourceNameLimit)
+    assert.doesNotMatch(clone.name, /[\uD800-\uDFFF]/u)
+  }
+  assert.ok(second.name.endsWith(' (Copy) 2'))
+})
+
+test('a canvas project copy links to the original dependencies', () => {
+  const project = {
+    ...makeResource('project', '2026-12-31') as Project, name: 'Portal',
+    databaseIds: ['shared-db'], edgeLabels: [{ targetId: 'shared-db', label: 'SQL' }],
+  }
+  const copy = cloneResource(project, [project], ' (Copy)')
+  assert.deepEqual(copy, { ...project, name: 'Portal (Copy)', id: copy.id })
+  assert.notEqual(copy.id, project.id)
 })

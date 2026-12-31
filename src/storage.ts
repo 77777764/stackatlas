@@ -195,11 +195,6 @@ export function duplicateResource(resourceId: string, copySuffix: string): Promi
     const resources = workspace?.resources ?? []
     const source = resources.find((resource) => resource.id === resourceId)
     if (!source) throw new Error('Resource not found.')
-    if (source.kind === 'project') {
-      const copy = copyProjectStack(source, resources, copySuffix)
-      await db.workspace.put({ ...workspace, id: 'workspace', resources: validatedResources([...resources, ...copy.resources]) })
-      return copy.project
-    }
     const cloned = cloneResource(source, resources, copySuffix)
     await db.workspace.put({ ...workspace, id: 'workspace', resources: validatedResources([...resources, cloned]) })
     return cloned

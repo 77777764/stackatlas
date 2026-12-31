@@ -288,7 +288,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
   useEffect(() => {
     if (selectedId) setDependencyAnchor(selectedId)
   }, [selectedId])
-  const anchor = dependencyAnchor ?? selectedId
+  const anchor = dependencyAnchor
   const activeFocus = useMemo(() => mode === 'graph' && dependencyMode && anchor
     ? dependencyFocus(nodes.map((node) => node.id), graphEdges, anchor)
     : null, [mode, dependencyMode, anchor, nodes, graphEdges])
@@ -312,12 +312,12 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
     return withPositions(nodes, positions).map((node) => ({
       ...node,
       measured: measurements.get(node.data),
-      selected: node.id === (activeFocus ? anchor : selectedId),
+      selected: node.id === anchor,
       className: activeFocus && !activeFocus.nodes.has(node.id) ? 'dependency-dimmed' : undefined,
       ariaLabel: dependencyMode ? t('Focus dependencies for {name}', { name: node.data.resource.name }) : node.ariaLabel,
       data: node.data.resource.kind === 'project' ? { ...node.data, duplicate } : node.data,
     }))
-  }, [nodes, positions, measurements, selectedId, duplicateProject, duplicateDisabled, activeFocus, anchor, dependencyMode, t])
+  }, [nodes, positions, measurements, duplicateProject, duplicateDisabled, activeFocus, anchor, dependencyMode, t])
 
   function selectNode(resource: Resource) {
     setDependencyAnchor(resource.id)
@@ -382,7 +382,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
       }
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && !event.repeat && event.key.toLowerCase() === 'd') {
         if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]')) return
-        if (duplicateDisabled || !duplicateResource || !anchor) return
+        if (dragging || duplicateDisabled || !duplicateResource || !anchor) return
         const targetNode = selectedNodes.find((node) => node.id === anchor)
         if (!targetNode) return
         event.preventDefault()
@@ -394,7 +394,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [mode, dependencyMode, duplicateDisabled, duplicateResource, anchor, selectedNodes])
+  }, [mode, dependencyMode, dragging, duplicateDisabled, duplicateResource, anchor, selectedNodes])
   async function copyDiagram(format: 'mermaid' | 'readme') {
     setExportError(null)
     setExportNotice(null)

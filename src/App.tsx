@@ -639,7 +639,8 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
     setBusy(true)
     try {
       const cloned = await duplicateResource(resource.id, t(' (Copy)'))
-      updatePositions((previous) => new Map(previous).set(cloned.id, offsetPosition), true)
+      // The storage change owns undo/redo. Keep the offset for redo of the same ID.
+      updatePositions((previous) => new Map(previous).set(cloned.id, offsetPosition))
       setViewFocus({ view: 'topology', id: cloned.id })
       setToast({ message: resource.kind === 'project' ? 'Project duplicated' : 'Resource duplicated' })
     } catch {
