@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parseSqlAlchemyModels, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
+import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parsePyprojectToml, parseSqlAlchemyModels, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
 import { exportSchema } from '../src/model'
 
 const redact = 'SHOULD_NOT_APPEAR'
@@ -104,8 +104,9 @@ test('package.json detection maps frameworks to the stack and SDKs to linked res
     devDependencies: { prisma: '6.0.0', typescript: '5.0.0' },
   }))
   assert.equal(detected.projectName, 'shop-web')
-  assert.equal(detected.stack, 'Next.js + React + Prisma + TypeScript')
+  assert.equal(detected.stack, 'Next.js + React + Prisma')
   assert.deepEqual(detected.nodes, [
+    { kind: 'service', name: 'Node.js service', serviceType: 'API', runtimeTags: ['next', 'react', '@prisma/client', 'stripe', 'ioredis', 'bullmq'] },
     { kind: 'service', name: 'Stripe', serviceType: 'API' },
     { kind: 'service', name: 'Redis', serviceType: 'Cache' },
     { kind: 'service', name: 'BullMQ', serviceType: 'Worker' },
@@ -123,7 +124,10 @@ test('package.json detection ignores dependencies named like inherited Object pr
     '{"name":"api","dependencies":{"constructor":"1.0.0","toString":"1.0.0","hasOwnProperty":"1.0.0","__proto__":"1.0.0","express":"4.0.0","pg":"8.0.0"}}',
   )
   assert.equal(detected.stack, 'Express')
-  assert.deepEqual(detected.nodes, [{ kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL' }])
+  assert.deepEqual(detected.nodes, [
+    { kind: 'service', name: 'Node.js service', serviceType: 'API', runtimeTags: ['express', 'pg'] },
+    { kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL' },
+  ])
   const resources = makeInfrastructureResources(detected.nodes, detected.projectName!, detected.stack, 'Local')
   assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
   // Unknown dependencies alone are left alone, not turned into resources.
@@ -136,7 +140,10 @@ test('package.json detection shows ORMs in the stack and reserves database nodes
     dependencies: { 'drizzle-orm': '0.44.0', pg: '8.0.0' },
   }))
   assert.equal(drizzle.stack, 'Drizzle ORM')
-  assert.deepEqual(drizzle.nodes, [{ kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL' }])
+  assert.deepEqual(drizzle.nodes, [
+    { kind: 'service', name: 'Node.js service', serviceType: 'API', runtimeTags: ['drizzle-orm', 'pg'] },
+    { kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL' },
+  ])
 
   const prisma = parsePackageJson(JSON.stringify({
     name: 'api',
@@ -144,12 +151,17 @@ test('package.json detection shows ORMs in the stack and reserves database nodes
     devDependencies: { prisma: '6.0.0' },
   }))
   assert.equal(prisma.stack, 'Prisma')
-  assert.deepEqual(prisma.nodes, [{ kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL' }])
+  assert.deepEqual(prisma.nodes, [
+    { kind: 'service', name: 'Node.js service', serviceType: 'API', runtimeTags: ['@prisma/client', 'pg'] },
+    { kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL' },
+  ])
 
   // An ORM on its own still lands in the stack, without inventing a database.
   const ormOnly = parsePackageJson(JSON.stringify({ name: 'api', dependencies: { 'drizzle-orm': '0.44.0' } }))
   assert.equal(ormOnly.stack, 'Drizzle ORM')
-  assert.deepEqual(ormOnly.nodes, [])
+  assert.deepEqual(ormOnly.nodes, [
+    { kind: 'service', name: 'Node.js service', serviceType: 'API', runtimeTags: ['drizzle-orm'] },
+  ])
 })
 
 test('package.json detection keeps the stack label within the saved-project limit', () => {
@@ -170,6 +182,102 @@ test('package.json detection keeps the stack label within the saved-project limi
   assert.ok(detected.stack.endsWith(' + more'))
   const resources = makeInfrastructureResources(detected.nodes, detected.projectName!, detected.stack, 'Local')
   assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
+})
+
+test('Node runtime tags use recognized names only and include dev dependencies on request', async () => {
+  const text = JSON.stringify({
+    name: '@org/api', scripts: { start: `node /private/${redact}` },
+    dependencies: { express: '4.1.2', pg: `https://user:${redact}@example.org`, prisma: 'latest', bullmq: '*' },
+    optionalDependencies: { redis: 'file:../cache' }, peerDependencies: { express: '*' },
+    devDependencies: { typescript: '*', pg: '*', [redact]: '*' },
+  })
+  const preview = await parsePastedInfrastructure(text)
+  const tags = ['express', 'pg', 'prisma', 'bullmq', 'redis']
+  assert.deepEqual(preview.nodes[0].runtimeTags, [...tags, 'script:start'])
+  const resources = makeInfrastructureResources(preview.nodes, 'API', preview.stack, 'Local')
+  assert.equal(resources[1].notes, `Runtime tags: ${tags.join(', ')}, script:start`)
+  assert.doesNotMatch(JSON.stringify([preview, resources]), /SHOULD_NOT_APPEAR|4\.1\.2|private|example\.org|file:|node \/|"start"/)
+  const dev = await readInfrastructureFile(new File([text], 'package.json'), true)
+  assert.deepEqual(dev.nodes[0].runtimeTags, [...tags, 'typescript', 'script:start'])
+  assert.equal(dev.stack, 'Express + Prisma + TypeScript')
+  assert.throws(() => parsePackageJson('{"name":"api","devDependencies":{"typescript":"*"}}'), { code: 'empty' })
+})
+
+test('script-only manifests expose bounded entry tags without commands or private keys', () => {
+  const node = JSON.stringify({ scripts: {
+    start: `node /private/${redact}`, serve: 'npm run internal', worker: 'secret-command',
+    dev: 'watch', private_task: 'internal', 'start:private': 'internal', __proto__: null,
+  } })
+  const python = `[project.scripts]
+start = "private.app:main"
+serve = 'private.web:serve'
+worker = "private.jobs:run"
+dev = "private.dev:run"
+private_task = "${redact}:run"
+start-private = 'private.app:main'
+[tool.example]
+start = "ignored"`
+  for (const [parse, text] of [[parsePackageJson, node], [parsePyprojectToml, python]] as const) {
+    const tags = ['script:start', 'script:serve', 'script:worker']
+    const preview = parse(text)
+    assert.equal(preview.nodes.length, 1)
+    assert.deepEqual(preview.nodes[0].runtimeTags, tags)
+    const dev = parse(text, true)
+    assert.deepEqual(dev.nodes[0].runtimeTags, [...tags, 'script:dev'])
+    const resources = makeInfrastructureResources(dev.nodes, 'API', dev.stack, 'Local')
+    assert.equal(resources[1].notes, `Runtime tags: ${tags.join(', ')}, script:dev`)
+    assert.doesNotMatch(JSON.stringify([preview, dev, resources]), /private|SHOULD_NOT_APPEAR|internal|watch|secret-command|:run/)
+  }
+  assert.throws(() => parsePackageJson('{"scripts":{"dev":"watch","private_task":"run"}}'), { code: 'empty' })
+  assert.throws(() => parsePyprojectToml('[project.scripts]\ndev = "app:run"'), { code: 'empty' })
+})
+
+test('Python tooling requires opt-in even in the main dependency array', () => {
+  const text = '[project]\ndependencies = ["pytest", "ruff", "mypy"]'
+  assert.throws(() => parsePyprojectToml(text), { code: 'empty' })
+  assert.deepEqual(parsePyprojectToml(text, true).nodes[0].runtimeTags, ['pytest', 'ruff', 'mypy'])
+})
+
+test('PEP 621 imports only recognized dependency names from the selected tables', async () => {
+  const text = `# sample
+[build-system]
+requires = ["flask"]
+[project] # metadata
+name = 'orders-api'
+description = "# redis, django"
+dependencies = [
+  "FastAPI[standard]>=0.115", # flask
+  'redis>=5; python_version >= "3.10"',
+  "psycopg[binary] @ https://user:${redact}@example.org/pkg#sha256=abc",
+  "fastapi", "unlisted", "../private/redis",
+]
+[project.scripts]
+start = "${redact}:run"
+[project.optional-dependencies]
+extra = ["django"]
+dev = ["pytest", "redis", "ruff"]
+[tool.example]
+dependencies = ["celery"]`
+  const preview = parsePyprojectToml(text)
+  assert.deepEqual(preview, {
+    stack: 'Python', projectName: 'orders-api',
+    nodes: [{ kind: 'service', name: 'Python service', serviceType: 'API', runtimeTags: ['fastapi', 'redis', 'psycopg', 'script:start'] }],
+  })
+  assert.deepEqual(await readInfrastructureFile(new File([text], 'pyproject.toml')), preview)
+  const dev = await parsePastedInfrastructure(text.replaceAll('\n', '\r\n'), true)
+  assert.deepEqual(dev.nodes[0].runtimeTags, ['fastapi', 'redis', 'psycopg', 'pytest', 'ruff', 'script:start'])
+  const resources = makeInfrastructureResources(dev.nodes, 'Orders', dev.stack, 'Local')
+  assert.equal(resources[1].notes, 'Runtime tags: fastapi, redis, psycopg, pytest, ruff, script:start')
+  assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
+  assert.doesNotMatch(JSON.stringify([preview, dev, resources]), /SHOULD_NOT_APPEAR|0\.115|example\.org|private|:run|sha256/)
+})
+
+test('pyproject rejects unsupported shapes and enforces the offline import size limit', () => {
+  assert.throws(() => parsePyprojectToml('[tool.poetry]\ndependencies = ["redis"]'), { code: 'format' })
+  assert.throws(() => parsePyprojectToml('[project]\ndependencies = ["redis"'), { code: 'format' })
+  assert.throws(() => parsePyprojectToml('[project]\ndependencies = "redis"'), { code: 'format' })
+  assert.throws(() => parsePyprojectToml('[project]\n[project.optional-dependencies]\ndev = ["pytest"]'), { code: 'empty' })
+  assert.throws(() => parsePyprojectToml('[project]\n' + '#'.repeat(infrastructureFileLimit)), { code: 'file-size' })
 })
 
 test('.env.example detection reads key names only and never values', () => {
