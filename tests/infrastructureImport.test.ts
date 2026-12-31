@@ -456,3 +456,12 @@ CREATE TABLE orders (
   assert.throws(() => parseSqlSchema('SELECT 1;'), { code: 'empty' })
   assert.throws(() => parseSqlSchema('a'.repeat(infrastructureFileLimit + 1)), { code: 'file-size' })
 })
+
+test('SQL import ignores literal DDL and recognizes temporary tables', async () => {
+  const sql = "CREATE TEMP TABLE actual (label TEXT DEFAULT 'REFERENCES private_label');\n" +
+    "INSERT INTO actual VALUES ($tag$CREATE TABLE private_seed (id SERIAL)$tag$);"
+  const result = parseSqlSchema(sql)
+  assert.deepEqual(result.nodes[0].tables, ['actual'])
+  assert.equal(result.nodes[0].kind === 'database' && result.nodes[0].engine, 'Other')
+  assert.deepEqual(await parsePastedInfrastructure(sql), result)
+})

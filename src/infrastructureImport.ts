@@ -439,6 +439,46 @@ export function parseSqlAlchemyModels(text: string): Detected {
   return { stack: 'SQLAlchemy', nodes: [withTables(schemaDatabase(dialects.find((dialect) => schemaEngines.has(dialect))), tables)] }
 }
 
+// Mask literal values and comments before looking for DDL or engine hints.
+function sqlStructure(text: string): string {
+  const tokens = /--[^\r\n]*|#[^\r\n]*|\/\*|'|"(?:[^"]|"")*(?:"|$)|`(?:[^`]|``)*(?:`|$)|\[(?:[^\]]|\]\])*(?:\]|$)|\$(?:[a-z_]\w*)?\$/gi
+  const parts: string[] = []
+  let end = 0
+  for (let token; (token = tokens.exec(text));) {
+    parts.push(text.slice(end, token.index))
+    const value = token[0]
+    if (value === "'") {
+      let i = tokens.lastIndex
+      while (i < text.length) {
+        if (text[i] === '\\' && text[i + 1] === "'") throw new InfrastructureImportError('format')
+        if (text[i++] !== "'") continue
+        if (text[i] !== "'") break
+        i++
+      }
+      tokens.lastIndex = i
+    } else if (value === '/*') {
+      let depth = 1
+      let i = tokens.lastIndex
+      while (i < text.length && depth) {
+        const pair = text.slice(i, i + 2)
+        if (pair === '/*') { depth++; i += 2 }
+        else if (pair === '*/') { depth--; i += 2 }
+        else i++
+      }
+      tokens.lastIndex = i
+    } else if (value.startsWith('$')) {
+      const close = text.indexOf(value, tokens.lastIndex)
+      tokens.lastIndex = close < 0 ? text.length : close + value.length
+    } else if (/^["`\[]/.test(value)) {
+      parts.push(/^[\p{L}_][\p{L}\p{N}_$]*$/u.test(value.slice(1, -1)) ? value : '"!"')
+    }
+    if (!/^["`\[]/.test(value)) parts.push(' ')
+    end = tokens.lastIndex
+  }
+  parts.push(text.slice(end))
+  return parts.join('')
+}
+
 function sqlIdentifier(raw: string): string {
   const part = raw.split('.').at(-1) ?? raw
   return part.replace(/^[`"\[]|[`"\]]$/g, '')
@@ -460,11 +500,12 @@ function detectSqlDialect(sql: string): string | undefined {
 /** Read CREATE TABLE and REFERENCES table names and dialect hints only; default values and seed data are ignored. */
 export function parseSqlSchema(text: string): Detected {
   checkSize(text)
-  const sql = withoutComments(text, /('(?:''|\\.|[^'\\\r\n])*')|--[^\r\n]*|\/\*[^]*?\*\//g)
+  const sql = sqlStructure(text)
+  if (sql.split(';').some(statement => /^\s*COPY\b/i.test(statement) && /\bFROM\s+STDIN\s*$/i.test(statement))) throw new InfrastructureImportError('format')
   const ident = '(?:[`"\\[]?[\\p{L}_][\\p{L}\\p{N}_$]*[`"\\]]?)'
   const tableNamePattern = `(${ident}(?:\\.${ident})?)`
   const createPattern = new RegExp(
-    `\\bCREATE\\s+(?:(?:GLOBAL|LOCAL)\\s+)?(?:TEMPORARY|TEMP|UNLOGGED\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${tableNamePattern}`,
+    `\\bCREATE\\s+(?:(?:GLOBAL|LOCAL)\\s+)?(?:(?:TEMPORARY|TEMP|UNLOGGED)\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${tableNamePattern}`,
     'giu',
   )
   const refPattern = new RegExp(`\\bREFERENCES\\s+${tableNamePattern}`, 'giu')
@@ -482,7 +523,7 @@ export async function parsePastedInfrastructure(text: string): Promise<Detected>
   const first = text.split(/\r?\n/).find((line) => /^\s*[^#\s]/.test(line))?.trimStart()
   if (!first) throw new InfrastructureImportError('empty')
   if (first.startsWith('{')) return parsePackageJson(text)
-  if (/^(?:CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMPORARY|TEMP|UNLOGGED\s+)?TABLE|PRAGMA|--|\/\*)/i.test(first) && /\bCREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMPORARY|TEMP|UNLOGGED\s+)?TABLE\b/i.test(text)) {
+  if (/^(?:CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMPORARY|TEMP|UNLOGGED)\s+)?TABLE|PRAGMA|--|\/\*)/i.test(first) && /\bCREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMPORARY|TEMP|UNLOGGED)\s+)?TABLE\b/i.test(text)) {
     return parseSqlSchema(text)
   }
   if (/^(?:export\s+)?[\w]+\s*=/.test(first)) return parseEnvExample(text)
