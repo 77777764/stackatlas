@@ -441,7 +441,7 @@ export function parseSqlAlchemyModels(text: string): Detected {
 
 // Mask literal values and comments before looking for DDL or engine hints.
 function sqlStructure(text: string): string {
-  const tokens = /--[^\r\n]*|#[^\r\n]*|\/\*|'|"(?:[^"]|"")*(?:"|$)|`(?:[^`]|``)*(?:`|$)|\[(?:[^\]]|\]\])*(?:\]|$)|\$(?:[a-z_]\w*)?\$/gi
+  const tokens = /--[^\r\n]*|#[^\r\n]*|\/\*|'|"(?:[^"]|"")*(?:"|$)|`(?:[^`]|``)*(?:`|$)|\bARRAY\s*\[|\[(?:[^\]]|\]\])*(?:\]|$)|\$(?:[a-z_]\w*)?\$/gi
   const parts: string[] = []
   let end = 0
   for (let token; (token = tokens.exec(text));) {
@@ -469,7 +469,14 @@ function sqlStructure(text: string): string {
     } else if (value.startsWith('$')) {
       const close = text.indexOf(value, tokens.lastIndex)
       tokens.lastIndex = close < 0 ? text.length : close + value.length
+    } else if (/^array/i.test(value)) {
+      // The opening bracket starts an expression. Scan its strings normally.
+      parts.push('ARRAY[')
+    } else if (value.startsWith('[') && /['"`$]/.test(value)) {
+      // Ambiguous between a quoted identifier and an array subscript.
+      throw new InfrastructureImportError('format')
     } else if (/^["`\[]/.test(value)) {
+      if (value[0] === '"' && value.includes('\\"')) throw new InfrastructureImportError('format')
       parts.push(/^[\p{L}_][\p{L}\p{N}_$]*$/u.test(value.slice(1, -1)) ? value : '"!"')
     }
     if (!/^["`\[]/.test(value)) parts.push(' ')
@@ -501,7 +508,7 @@ function detectSqlDialect(sql: string): string | undefined {
 export function parseSqlSchema(text: string): Detected {
   checkSize(text)
   const sql = sqlStructure(text)
-  if (sql.split(';').some(statement => /^\s*COPY\b/i.test(statement) && /\bFROM\s+STDIN\s*$/i.test(statement))) throw new InfrastructureImportError('format')
+  if (sql.split(';').some(statement => /\bCOPY\b/i.test(statement) && /\bFROM\s+STDIN\b/i.test(statement))) throw new InfrastructureImportError('format')
   const ident = '(?:[`"\\[]?[\\p{L}_][\\p{L}\\p{N}_$]*[`"\\]]?)'
   const tableNamePattern = `(${ident}(?:\\.${ident})?)`
   const createPattern = new RegExp(

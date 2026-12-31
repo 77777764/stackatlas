@@ -465,3 +465,21 @@ test('SQL import ignores literal DDL and recognizes temporary tables', async () 
   assert.equal(result.nodes[0].kind === 'database' && result.nodes[0].engine, 'Other')
   assert.deepEqual(await parsePastedInfrastructure(sql), result)
 })
+
+test('COPY data with format options is rejected before previewing files or pasted SQL', async () => {
+  const sql = 'CREATE TABLE notes (label text);\nCOPY notes FROM STDIN WITH (FORMAT csv);\nREFERENCES private_row\n\\.'
+  assert.throws(() => parseSqlSchema(sql), { code: 'format' })
+  await assert.rejects(readInfrastructureFile(new File([sql], 'dump.sql')), { code: 'format' })
+  await assert.rejects(parsePastedInfrastructure(sql), { code: 'format' })
+})
+
+test('array defaults keep bracket characters and DDL-looking text inside strings', () => {
+  const sql = "CREATE TABLE [notes] (labels text[] DEFAULT ARRAY['] REFERENCES private_label'], owner int REFERENCES [users](id));"
+  assert.deepEqual(parseSqlSchema(sql).nodes[0].tables, ['notes', 'users'])
+})
+
+test('ambiguous MySQL double-quote escapes never expose default values', () => {
+  const sql = String.raw`CREATE TABLE notes (label TEXT DEFAULT "a\" REFERENCES private_label");`
+  assert.throws(() => parseSqlSchema(sql), { code: 'format' })
+  assert.deepEqual(parseSqlSchema('CREATE TABLE stdin (id int); SELECT * FROM stdin;').nodes[0].tables, ['stdin'])
+})
