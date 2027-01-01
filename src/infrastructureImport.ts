@@ -593,6 +593,222 @@ export function parseSqlSchema(text: string): Detected {
   return { stack: 'SQL', nodes: [withTables(schemaDatabase(dialect), [...created, ...referenced])] }
 }
 
+export type PaasProvider = 'vercel' | 'netlify' | 'fly' | 'render' | 'railway'
+
+const paasStacks: Record<PaasProvider, string> = { vercel: 'Vercel', netlify: 'Netlify', fly: 'Fly.io', render: 'Render', railway: 'Railway' }
+const paasTagLimit = 12
+
+/** Only short printable values of known keys become tags; every other value is dropped unread. */
+function paasTag(key: string, value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return /^[\w .,:/@^~+&|*?=-]{1,60}$/.test(trimmed) ? `${key}:${trimmed}` : undefined
+}
+
+function paasCount(key: string, total: number): string | undefined {
+  return total ? `${key}:${Math.min(total, 99)}` : undefined
+}
+
+function paasNode(label: string, tags: (string | undefined)[]): Extract<NodeSpec, { kind: 'service' }> {
+  const unique = [...new Set(tags.filter((tag): tag is string => tag !== undefined))].slice(0, paasTagLimit)
+  return { kind: 'service', name: label, serviceType: 'API', ...(unique.length ? { runtimeTags: unique } : {}) }
+}
+
+/** One node per PaaS config, named after the app when the file states it. */
+function paasDetected(provider: PaasProvider, label: string | undefined, tags: (string | undefined)[], ports: string[] = []): Detected {
+  const node = paasNode(label ?? `${paasStacks[provider]} app`, tags)
+  if (!node.runtimeTags && !ports.length) throw new InfrastructureImportError('empty')
+  return { stack: paasStacks[provider], nodes: [withPorts(node, ports)], projectName: label }
+}
+
+type TomlEntry = { section: string; key: string; value?: string }
+
+/** Read the literal keys of tables and arrays of tables; inline tables, arrays and comments are skipped. */
+function tomlEntries(text: string): TomlEntry[] {
+  if (text.includes('\0')) throw new InfrastructureImportError('syntax')
+  const strings: string[] = []
+  const masked = text.replace(/#[^\n]*|"""|'''|"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|["']/g, (token) => {
+    if (token.startsWith('#')) return ''
+    if (token.length === 1 || token === '"""' || token === "'''") throw new InfrastructureImportError('format')
+    strings.push(token.slice(1, -1))
+    return `\0${strings.length - 1}\0`
+  })
+  const entries: TomlEntry[] = []
+  let section = ''
+  for (const line of masked.split(/\r?\n/)) {
+    const header = /^[ \t]*\[(\[?)([^\]\n]+)\]\]?[ \t]*$/.exec(line)
+    if (header) { section = header[2].trim(); continue }
+    const pair = /^[ \t]*([A-Za-z_][\w-]*)[ \t]*=(.*)$/.exec(line)
+    if (!pair) continue
+    const quoted = /^[ \t]*\0(\d+)\0[ \t]*$/.exec(pair[2])
+    if (quoted) { entries.push({ section, key: pair[1], value: strings[Number(quoted[1])] }); continue }
+    const scalar = /^[ \t]*([\w.\/:@-]{1,40})[ \t]*$/.exec(pair[2])
+    entries.push(scalar ? { section, key: pair[1], value: scalar[1] } : { section, key: pair[1] })
+  }
+  return entries
+}
+
+function paasTomlProvider(entries: readonly TomlEntry[]): PaasProvider | undefined {
+  const has = (section: string, key: string) => entries.some((entry) => entry.section === section && entry.key === key)
+  const hasSection = (sections: string[]) => entries.some((entry) => sections.includes(entry.section))
+  if (has('', 'primary_region') || has('', 'kill_signal') || has('', 'kill_timeout')
+    || (has('', 'app') && (hasSection(['http_service', 'services', 'deploy']) || has('build', 'dockerfile') || has('build', 'image')))) return 'fly'
+  if (has('build', 'command') || has('build', 'publish') || hasSection(['redirects', 'headers', 'functions', 'build.environment', 'context'])) return 'netlify'
+  return undefined
+}
+
+function paasJsonProvider(config: Record<string, unknown>): PaasProvider | undefined {
+  const schema = typeof config.$schema === 'string' ? config.$schema : ''
+  if (/railway/i.test(schema) || object(config.deploy) || object(config.build)) return 'railway'
+  if (/vercel/i.test(schema)) return 'vercel'
+  if (['dependencies', 'devDependencies', 'peerDependencies', 'scripts', 'name'].some((key) => key in config)) return undefined
+  const keys = ['framework', 'regions', 'crons', 'rewrites', 'redirects', 'cleanUrls', 'trailingSlash', 'functions', 'outputDirectory', 'buildCommand', 'installCommand']
+  return keys.some((key) => key in config) ? 'vercel' : undefined
+}
+
+function paasProviderFromFilename(filename: string): PaasProvider | undefined {
+  const base = filename.toLowerCase().replace(/^.*[\\/]/, '')
+  if (base === 'vercel.json') return 'vercel'
+  if (base === 'railway.json') return 'railway'
+  if (base === 'netlify.toml') return 'netlify'
+  if (base === 'fly.toml') return 'fly'
+  if (base === 'render.yaml' || base === 'render.yml') return 'render'
+  return undefined
+}
+
+/** Route pasted text by its first declaration; only known PaaS keys are recognized. */
+function paasProvider(text: string): PaasProvider | undefined {
+  const first = text.split(/\r?\n/).find((line) => /^\s*[^#\s]/.test(line))?.trimStart()
+  if (!first) return undefined
+  if (first.startsWith('{')) {
+    let parsed: unknown
+    try { parsed = JSON.parse(text) } catch { return undefined }
+    const config = object(parsed)
+    return config ? paasJsonProvider(config) : undefined
+  }
+  try {
+    const toml = paasTomlProvider(tomlEntries(text))
+    if (toml) return toml
+  } catch { /* Not TOML, so Compose and the other YAML imports keep handling it. */ }
+  // Compose services are mappings; a Render blueprint lists them as a sequence.
+  return /^[ \t]*(?:services|databases|envVarGroups):[ \t]*\r?\n[ \t]*- /m.test(text) ? 'render' : undefined
+}
+
+function parseVercelConfig(text: string): Detected {
+  let parsed: unknown
+  try { parsed = JSON.parse(text) } catch { throw new InfrastructureImportError('syntax') }
+  const config = object(parsed)
+  if (!config) throw new InfrastructureImportError('format')
+  const functions = object(config.functions)
+  const regions = Array.isArray(config.regions) ? config.regions : [config.regions]
+  const tags = [
+    ...regions.map((region) => paasTag('region', region)),
+    ...(functions ? Object.values(functions).map((value) => paasTag('runtime', object(value)?.runtime)) : []),
+    paasTag('runtime', config.framework ?? config.runtime),
+    paasTag('build', config.buildCommand),
+    paasCount('crons', Array.isArray(config.crons) ? config.crons.length : 0),
+    paasCount('redirects', Array.isArray(config.redirects) ? config.redirects.length : 0),
+  ]
+  return paasDetected('vercel', undefined, tags)
+}
+
+function parseRailwayConfig(text: string): Detected {
+  let parsed: unknown
+  try { parsed = JSON.parse(text) } catch { throw new InfrastructureImportError('syntax') }
+  const config = object(parsed)
+  if (!config) throw new InfrastructureImportError('format')
+  const build = object(config.build)
+  const deploy = object(config.deploy)
+  const tags = [
+    paasTag('region', deploy?.region ?? config.region),
+    paasTag('runtime', build?.builder),
+    paasTag('build', build?.buildCommand),
+  ]
+  return paasDetected('railway', undefined, tags)
+}
+
+function parseNetlifyConfig(entries: readonly TomlEntry[]): Detected {
+  const value = (section: string, key: string) => entries.find((entry) => entry.section === section && entry.key === key)?.value
+  const version = value('build.environment', 'NODE_VERSION')
+  const redirects = entries.filter((entry) => entry.section === 'redirects' && entry.key === 'from' && entry.value).length
+  const tags = [
+    version && /^[\d.]+$/.test(version) ? paasTag('runtime', `node${version}`) : undefined,
+    paasTag('build', value('build', 'command')),
+    paasTag('publish', value('build', 'publish')),
+    paasCount('redirects', redirects),
+  ]
+  return paasDetected('netlify', undefined, tags)
+}
+
+function parseFlyConfig(entries: readonly TomlEntry[]): Detected {
+  const value = (section: string, key: string) => entries.find((entry) => entry.section === section && entry.key === key)?.value
+  const app = name(value('', 'app'), /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/)
+  const ports = entries
+    .filter((entry) => entry.key === 'internal_port' && (entry.section === 'http_service' || entry.section === 'services'))
+    .map((entry) => portLabel(entry.value ?? ''))
+    .filter((port) => port !== undefined)
+  const tags = [
+    paasTag('region', value('', 'primary_region')),
+    app ? paasTag('url', `${app}.fly.dev`) : undefined,
+  ]
+  return paasDetected('fly', app, tags, ports)
+}
+
+/** Multi-service Render blueprints become one node per service, plus their declared databases. */
+async function parseRenderConfig(text: string): Promise<Detected> {
+  const { isMap, isScalar, isSeq, parseDocument } = await import('yaml')
+  let document: ReturnType<typeof parseDocument>
+  try { document = parseDocument(text, { version: '1.2', schema: 'core', stringKeys: true }) }
+  catch { throw new InfrastructureImportError('syntax') }
+  if (document.errors.length) throw new InfrastructureImportError('syntax')
+  const root = document.contents
+  if (!isMap(root)) throw new InfrastructureImportError('format')
+  const nodes: NodeSpec[] = []
+  let projectName: string | undefined
+  for (const collection of ['services', 'databases']) {
+    const list = root.get(collection, true)
+    for (const item of isSeq(list) ? list.items : []) {
+      if (!isMap(item)) continue
+      const value = (field: string) => {
+        const raw: unknown = item.get(field, true)
+        return isScalar(raw) ? String(raw.value) : undefined
+      }
+      const label = name(value('name'), /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/)
+      if (!label) continue
+      if (collection === 'databases') {
+        nodes.push({ kind: 'database', name: label, engine: value('postgresMajorVersion') ? 'PostgreSQL' : 'Other' })
+        continue
+      }
+      if (!projectName) projectName = label
+      const type = value('type') ?? ''
+      const published = /^(?:web|static|static_site)$/.test(type) ? paasTag('url', `${label}.onrender.com`) : undefined
+      const node = paasNode(label, [
+        paasTag('region', value('region')),
+        paasTag('runtime', value('runtime')),
+        paasTag('build', value('buildCommand')),
+        paasTag('schedule', value('schedule')),
+        published,
+      ])
+      nodes.push({ ...node, serviceType: /^(?:worker|background|background_worker|cron|private_service)$/.test(type) ? 'Worker' : 'API' })
+    }
+  }
+  if (!nodes.length) throw new InfrastructureImportError('empty')
+  if (nodes.length > infrastructureNodeLimit) throw new InfrastructureImportError('node-limit')
+  return { stack: 'Render', nodes, projectName }
+}
+
+/** Read region, runtime, build, cron, redirect and public URL tags of a PaaS config; env values are never copied. */
+export async function parsePaasConfig(text: string, provider?: PaasProvider): Promise<Detected> {
+  checkSize(text)
+  const kind = provider ?? paasProvider(text)
+  if (!kind) throw new InfrastructureImportError('format')
+  if (kind === 'vercel') return parseVercelConfig(text)
+  if (kind === 'railway') return parseRailwayConfig(text)
+  if (kind === 'render') return parseRenderConfig(text)
+  const entries = tomlEntries(text)
+  return kind === 'fly' ? parseFlyConfig(entries) : parseNetlifyConfig(entries)
+}
+
 /** Route by the first declaration, so Compose environment entries stay inside YAML. */
 export async function parsePastedInfrastructure(text: string, includeDev = false): Promise<Detected> {
   checkSize(text)
@@ -601,6 +817,8 @@ export async function parsePastedInfrastructure(text: string, includeDev = false
   if (/^(?:CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMPORARY|TEMP|UNLOGGED)\s+)?TABLE|PRAGMA|--|\/\*)/i.test(first) && /\bCREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMPORARY|TEMP|UNLOGGED)\s+)?TABLE\b/i.test(text)) {
     return parseSqlSchema(text)
   }
+  const paas = paasProvider(text)
+  if (paas) return parsePaasConfig(text, paas)
   if (first.startsWith('{')) return parsePackageJson(text, includeDev)
   if (/^\[+[\w.-]+\]+\s*(?:#|$)/.test(first)) return parsePyprojectToml(text, includeDev)
   if (/^(?:export\s+)?[\w]+\s*=/.test(first)) return parseEnvExample(text)
@@ -615,6 +833,8 @@ export async function readInfrastructureFile(file: File, includeDev = false) {
     return { stack: 'Terraform', nodes: parseTerraformState(await file.text()), projectName: undefined } as const
   }
   if (/^(?:dockerfile|containerfile)(?:\..+)?$|\.dockerfile$/.test(filename)) return { ...parseDockerfile(await file.text()), projectName: undefined }
+  const paas = paasProviderFromFilename(filename)
+  if (paas) return parsePaasConfig(await file.text(), paas)
   if (/\.ya?ml$/.test(filename)) {
     return { stack: 'Docker Compose', nodes: await parseCompose(await file.text()), projectName: undefined } as const
   }

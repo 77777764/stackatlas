@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parsePyprojectToml, parseSqlAlchemyModels, parseSqlSchema, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
+import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePaasConfig, parsePastedInfrastructure, parsePrismaSchema, parsePyprojectToml, parseSqlAlchemyModels, parseSqlSchema, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
 import { exportSchema } from '../src/model'
 
 const redact = 'SHOULD_NOT_APPEAR'
@@ -590,6 +590,130 @@ test('ambiguous MySQL double-quote escapes never expose default values', () => {
   const sql = String.raw`CREATE TABLE notes (label TEXT DEFAULT "a\" REFERENCES private_label");`
   assert.throws(() => parseSqlSchema(sql), { code: 'format' })
   assert.deepEqual(parseSqlSchema('CREATE TABLE stdin (id int); SELECT * FROM stdin;').nodes[0].tables, ['stdin'])
+})
+
+test('vercel.json import keeps region, runtime, build, cron and redirect metadata', async () => {
+  const config = {
+    $schema: 'https://openapi.vercel.sh/vercel.json',
+    framework: 'nextjs',
+    buildCommand: 'npm run build',
+    regions: ['iad1', 'sfo1'],
+    crons: [{ path: '/api/cron', schedule: '0 5 * * *' }],
+    redirects: [{ source: '/old', destination: `/${redact}`, permanent: true }],
+    functions: { 'api/*.js': { runtime: 'nodejs20.x', maxDuration: 10 } },
+    env: { TOKEN: redact },
+  }
+  const detected = await parsePaasConfig(JSON.stringify(config))
+  assert.equal(detected.stack, 'Vercel')
+  assert.deepEqual(detected.nodes, [{
+    kind: 'service', name: 'Vercel app', serviceType: 'API',
+    runtimeTags: ['region:iad1', 'region:sfo1', 'runtime:nodejs20.x', 'runtime:nextjs', 'build:npm run build', 'crons:1', 'redirects:1'],
+  }])
+  const resources = makeInfrastructureResources(detected.nodes, 'Sample', detected.stack, 'Prod')
+  const service = resources[1]
+  assert.ok(service.kind === 'service' && service.notes.includes('region:iad1'))
+  assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
+  assert.ok(!JSON.stringify(resources).includes(redact))
+  assert.deepEqual(await parsePastedInfrastructure(JSON.stringify(config)), detected)
+  assert.equal((await readInfrastructureFile(new File([JSON.stringify(config)], 'vercel.json'))).stack, 'Vercel')
+})
+
+test('railway.json import reads region, builder and build command without copying commands values', async () => {
+  const config = {
+    $schema: 'https://railway.app/railway.schema.json',
+    build: { builder: 'NIXPACKS', buildCommand: 'npm ci' },
+    deploy: { region: 'us-west1', startCommand: `npm start ${redact}`, numReplicas: 2 },
+  }
+  const detected = await parsePaasConfig(JSON.stringify(config))
+  assert.equal(detected.stack, 'Railway')
+  assert.deepEqual(detected.nodes, [{
+    kind: 'service', name: 'Railway app', serviceType: 'API',
+    runtimeTags: ['region:us-west1', 'runtime:NIXPACKS', 'build:npm ci'],
+  }])
+  assert.ok(!JSON.stringify(detected).includes(redact))
+  assert.deepEqual(await parsePastedInfrastructure(JSON.stringify(config)), detected)
+  assert.equal((await readInfrastructureFile(new File([JSON.stringify(config)], 'railway.json'))).stack, 'Railway')
+})
+
+test('netlify.toml import reads build command, publish directory, redirects and Node version', async () => {
+  const toml = `# ${redact}\n[build]\n  command = "npm run build"\n  publish = "dist"\n\n[build.environment]\n`
+    + `  NODE_VERSION = "20"\n  API_TOKEN = "${redact}"\n\n[[redirects]]\n  from = "/old"\n  to = "/new"\n  status = 301\n\n`
+    + `[[redirects]]\n  from = "/legacy"\n  to = "/"\n`
+  const detected = await parsePaasConfig(toml)
+  assert.equal(detected.stack, 'Netlify')
+  assert.deepEqual(detected.nodes, [{
+    kind: 'service', name: 'Netlify app', serviceType: 'API',
+    runtimeTags: ['runtime:node20', 'build:npm run build', 'publish:dist', 'redirects:2'],
+  }])
+  assert.ok(!JSON.stringify(detected).includes(redact))
+  assert.deepEqual(await parsePastedInfrastructure(toml), detected)
+  assert.equal((await readInfrastructureFile(new File([toml], 'netlify.toml'))).stack, 'Netlify')
+})
+
+test('fly.toml import reads the app name, primary region and internal port', async () => {
+  const toml = `app = "atlas-web"\nprimary_region = "iad"\nkill_signal = "SIGINT"\n\n[build]\n  dockerfile = "Dockerfile"\n\n`
+    + `[env]\n  SECRET = "${redact}"\n\n[http_service]\n  internal_port = 8080\n  force_https = true\n`
+  const detected = await parsePaasConfig(toml)
+  assert.equal(detected.stack, 'Fly.io')
+  assert.equal(detected.projectName, 'atlas-web')
+  assert.deepEqual(detected.nodes, [{
+    kind: 'service', name: 'atlas-web', serviceType: 'API', ports: ['8080'],
+    runtimeTags: ['region:iad', 'url:atlas-web.fly.dev'],
+  }])
+  assert.ok(!JSON.stringify(detected).includes(redact))
+  assert.deepEqual(await parsePastedInfrastructure(toml), detected)
+  assert.equal((await readInfrastructureFile(new File([toml], 'fly.toml'))).projectName, 'atlas-web')
+})
+
+test('render.yaml import adds one node per service and database with hosting metadata', async () => {
+  const blueprint = `services:
+  - type: web
+    name: atlas-web
+    runtime: node
+    region: oregon
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    envVars:
+      - key: SECRET
+        value: ${redact}
+  - type: cron
+    name: nightly
+    runtime: docker
+    region: frankfurt
+    schedule: "0 3 * * *"
+  - type: worker
+    name: jobs
+databases:
+  - name: atlas-db
+    postgresMajorVersion: "16"
+  - name: cache
+`
+  const detected = await parsePaasConfig(blueprint, 'render')
+  assert.equal(detected.stack, 'Render')
+  assert.equal(detected.projectName, 'atlas-web')
+  assert.deepEqual(detected.nodes, [
+    { kind: 'service', name: 'atlas-web', serviceType: 'API', runtimeTags: ['region:oregon', 'runtime:node', 'build:npm ci && npm run build', 'url:atlas-web.onrender.com'] },
+    { kind: 'service', name: 'nightly', serviceType: 'Worker', runtimeTags: ['region:frankfurt', 'runtime:docker', 'schedule:0 3 * * *'] },
+    { kind: 'service', name: 'jobs', serviceType: 'Worker' },
+    { kind: 'database', name: 'atlas-db', engine: 'PostgreSQL' },
+    { kind: 'database', name: 'cache', engine: 'Other' },
+  ])
+  assert.ok(!JSON.stringify(detected).includes(redact))
+  assert.equal((await readInfrastructureFile(new File([blueprint], 'render.yaml'))).stack, 'Render')
+  assert.deepEqual(await parsePastedInfrastructure(blueprint), detected)
+})
+
+test('PaaS configs reject malformed, unsupported and empty content', async () => {
+  await assert.rejects(parsePaasConfig('{', 'vercel'), { code: 'syntax' })
+  await assert.rejects(parsePaasConfig('{}', 'vercel'), { code: 'empty' })
+  await assert.rejects(parsePaasConfig('{"cleanUrls":true}'), { code: 'empty' })
+  await assert.rejects(parsePaasConfig('- one\n- two\n', 'render'), { code: 'format' })
+  await assert.rejects(parsePaasConfig('hello world'), { code: 'format' })
+  await assert.rejects(parsePaasConfig('a'.repeat(infrastructureFileLimit + 1)), { code: 'file-size' })
+  // A manifest that only shares JSON syntax keeps routing to the package.json parser.
+  const manifest = await parsePastedInfrastructure('{"name":"api","dependencies":{"pg":"8.0.0"}}')
+  assert.equal(manifest.stack, 'Node.js')
+  assert.deepEqual(manifest.nodes.at(-1), { kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL' })
 })
 
 test('Python runtime tags accept common drivers without retaining direct URLs or markers', () => {
