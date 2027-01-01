@@ -8,7 +8,7 @@ import { CloseButton, KindIcon, Modal } from './ui'
 const errorMessages: Record<InfrastructureErrorCode, Message> = {
   'file-size': 'Choose an infrastructure file under 1 MiB.',
   syntax: 'The infrastructure file could not be parsed.',
-  format: 'Choose a Terraform v4 state (.tfstate), Docker Compose YAML, Dockerfile, package.json, pyproject.toml, .env.example, SQL (.sql), Prisma, Drizzle or SQLAlchemy schema file.',
+  format: 'Choose a Terraform v4 state (.tfstate), Docker Compose YAML, Dockerfile, package.json, pyproject.toml, .env.example, Procfile, supervisord.conf, SQL (.sql), Prisma, Drizzle or SQLAlchemy schema file.',
   empty: 'No supported resources were found.',
   'node-limit': 'Import at most 100 resources at a time.',
 }
@@ -32,7 +32,7 @@ export function InfrastructurePaste({ close, preview, includeDev }: {
       <h2 id="paste-heading">{t('Paste configuration')}</h2>
       <CloseButton onClick={cancel} />
     </header>
-    <p>{t('Paste .env, package.json, pyproject.toml, Dockerfile or Docker Compose text. Only variable names are used from .env files.')}</p>
+    <p>{t('Paste .env, package.json, pyproject.toml, Dockerfile, Docker Compose, Procfile or supervisord.conf text. Only variable names are used from .env files.')}</p>
     <form onSubmit={async (event) => {
       event.preventDefault()
       if (reading) return

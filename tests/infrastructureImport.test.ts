@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parsePyprojectToml, parseSqlAlchemyModels, parseSqlSchema, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
+import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parseProcfile, parsePyprojectToml, parseSqlAlchemyModels, parseSqlSchema, parseSupervisord, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
 import { exportSchema } from '../src/model'
 
 const redact = 'SHOULD_NOT_APPEAR'
@@ -590,6 +590,94 @@ test('ambiguous MySQL double-quote escapes never expose default values', () => {
   const sql = String.raw`CREATE TABLE notes (label TEXT DEFAULT "a\" REFERENCES private_label");`
   assert.throws(() => parseSqlSchema(sql), { code: 'format' })
   assert.deepEqual(parseSqlSchema('CREATE TABLE stdin (id int); SELECT * FROM stdin;').nodes[0].tables, ['stdin'])
+})
+
+test('Procfile import classifies web, worker and scheduler processes and keeps one command summary', async () => {
+  const procfile = [
+    '# Processes',
+    'web: bundle exec puma -C config/puma.rb --token=SHOULD_NOT_APPEAR',
+    'worker: python worker.py --queue SHOULD_NOT_APPEAR',
+    'scheduler: ./bin/scheduler -v',
+    'release: ./bin/migrate',
+    'web: node ignored.js',
+  ].join('\n')
+  const detected = parseProcfile(procfile)
+  assert.equal(detected.stack, 'Procfile')
+  assert.deepEqual(detected.nodes, [
+    { kind: 'service', name: 'web', serviceType: 'API', runtimeTags: ['process:web', 'command:bundle exec puma'] },
+    { kind: 'service', name: 'worker', serviceType: 'Worker', runtimeTags: ['process:worker', 'command:python worker.py'] },
+    { kind: 'service', name: 'scheduler', serviceType: 'Worker', runtimeTags: ['process:scheduler', 'command:scheduler'] },
+    { kind: 'service', name: 'release', serviceType: 'API', runtimeTags: ['command:migrate'] },
+  ])
+  const resources = makeInfrastructureResources(detected.nodes, 'Sample', detected.stack, 'Local')
+  assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
+  assert.ok(!JSON.stringify(resources).includes(redact))
+  const pasted = '# Processes\nweb: node server.js\nworker: node worker.js'
+  assert.deepEqual(await parsePastedInfrastructure(pasted), parseProcfile(pasted))
+  assert.deepEqual(await readInfrastructureFile(new File([procfile], 'Procfile')), { ...detected, projectName: undefined })
+})
+
+test('Procfile import ignores invalid lines and stops at the node limit', async () => {
+  assert.throws(() => parseProcfile('# comment only\n\n'), { code: 'empty' })
+  assert.throws(() => parseProcfile('web node server.js'), { code: 'empty' })
+  assert.throws(() => parseProcfile('bad/name: node server.js'), { code: 'empty' })
+  assert.throws(() => parseProcfile('web: ' + 'x'.repeat(infrastructureFileLimit)), { code: 'file-size' })
+  assert.deepEqual(parseProcfile('web: node server.js\nconsole: node console.js\nweb: node again.js').nodes.map(({ name }) => name), ['web', 'console'])
+  const many = Array.from({ length: 101 }, (_, index) => `process${index}: node worker.js`).join('\n')
+  assert.throws(() => parseProcfile(many), { code: 'node-limit' })
+  await assert.rejects(() => parsePastedInfrastructure('web node server.js'), { code: 'format' })
+})
+
+test('supervisord import maps program sections to process nodes without copying other options', async () => {
+  const config = [
+    '[supervisord]',
+    'nodaemon=true',
+    '',
+    '[program:web]',
+    'directory=/srv/app',
+    'command=node server.js --secret=SHOULD_NOT_APPEAR',
+    'environment=TOKEN="SHOULD_NOT_APPEAR"',
+    '',
+    '; a commented program is not read',
+    '[program:queue-worker]',
+    'command = /usr/bin/python worker.py --key SHOULD_NOT_APPEAR',
+    'numprocs=2',
+    '',
+    '[program:cron]',
+    'command=cron -f',
+    '',
+    '[include]',
+    'files = conf/*.conf',
+    '[program:web]',
+    'command=node ignored.js',
+  ].join('\n')
+  const detected = parseSupervisord(config)
+  assert.equal(detected.stack, 'Supervisord')
+  assert.deepEqual(detected.nodes, [
+    { kind: 'service', name: 'web', serviceType: 'API', runtimeTags: ['process:web', 'command:node server.js'] },
+    { kind: 'service', name: 'queue-worker', serviceType: 'Worker', runtimeTags: ['process:worker', 'command:python worker.py'] },
+    { kind: 'service', name: 'cron', serviceType: 'Worker', runtimeTags: ['process:scheduler', 'command:cron'] },
+  ])
+  const resources = makeInfrastructureResources(detected.nodes, 'Sample', detected.stack, 'Local')
+  assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
+  assert.ok(!JSON.stringify(resources).includes(redact))
+  assert.deepEqual(await parsePastedInfrastructure(config), detected)
+  assert.deepEqual(await readInfrastructureFile(new File([config], 'supervisord.conf')), { ...detected, projectName: undefined })
+})
+
+test('supervisord import needs named programs and stops at the node limit', () => {
+  assert.throws(() => parseSupervisord('[supervisord]\nnodaemon=true'), { code: 'empty' })
+  assert.throws(() => parseSupervisord('[program:]\ncommand=node server.js'), { code: 'empty' })
+  assert.throws(() => parseSupervisord('[program:bad/name]\ncommand=node server.js'), { code: 'empty' })
+  assert.throws(() => parseSupervisord('[program:p]'.repeat(1) + 'x'.repeat(infrastructureFileLimit)), { code: 'file-size' })
+  const many = Array.from({ length: 101 }, (_, index) => `[program:program${index}]\ncommand=node worker.js`).join('\n')
+  assert.throws(() => parseSupervisord(many), { code: 'node-limit' })
+})
+
+test('process declarations do not take over Compose documents that start with a version key', async () => {
+  const composed = await parsePastedInfrastructure("version: '3'\nservices:\n  web: {}\n")
+  assert.equal(composed.stack, 'Docker Compose')
+  assert.deepEqual(composed.nodes, [{ kind: 'service', serviceType: 'API', name: 'web' }])
 })
 
 test('Python runtime tags accept common drivers without retaining direct URLs or markers', () => {

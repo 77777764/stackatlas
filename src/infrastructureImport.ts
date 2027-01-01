@@ -420,6 +420,89 @@ export function parseDockerfile(text: string): Detected {
   return { stack: labels.length ? stackLabel(labels) : 'Docker', nodes: [withPorts(node, last.ports)] }
 }
 
+/** Process categories of a Procfile or supervisord program, mapped onto the workspace service types. */
+type ProcessCategory = 'web' | 'worker' | 'scheduler'
+
+const processKeywords: [ProcessCategory, RegExp][] = [
+  ['web', /^(?:web|www|http|httpd|server|app|api|frontend|puma|unicorn|gunicorn|uwsgi)$/],
+  ['scheduler', /^(?:sched|scheduler|cron|cronjob|clock|beat|timer|periodic)$/],
+  ['worker', /^(?:worker|workers|queue|queues|job|jobs|sidekiq|resque|celery|consumer|processor|background|async|task|tasks)$/],
+]
+
+/** Classify a process by its name first and its command words second. Unknown processes stay a generic service. */
+function processCategory(processName: string, command: string): ProcessCategory | undefined {
+  const words = [processName, command].flatMap((value) => value.toLowerCase().split(/[^a-z0-9]+/))
+  for (const word of words) {
+    const category = processKeywords.find(([, pattern]) => pattern.test(word))?.[0]
+    if (category) return category
+  }
+  return undefined
+}
+
+/**
+ * Leading words of a command without paths, flags, quotes or variables, so the
+ * preview can tell what a process runs without copying arguments or secrets.
+ */
+function commandSummary(command: string): string | undefined {
+  const words: string[] = []
+  for (const token of command.trim().split(/\s+/)) {
+    if (words.length >= 3 || token.startsWith('-') || !/^[\w.@%+./][\w.@%+./-]*$/.test(token)) break
+    const base = token.split('/').filter((part) => part && part !== '.' && part !== '..').at(-1)
+    if (!base) break
+    words.push(base)
+  }
+  return words.length ? words.join(' ') : undefined
+}
+
+function processNode(processName: string, command: string): NodeSpec {
+  const category = processCategory(processName, command)
+  const summary = commandSummary(command)
+  const runtimeTags = [category && `process:${category}`, summary && `command:${summary}`].filter((tag) => tag !== undefined)
+  const serviceType = category === 'worker' || category === 'scheduler' ? 'Worker' : 'API'
+  return { kind: 'service', name: processName, serviceType, ...(runtimeTags.length ? { runtimeTags } : {}) }
+}
+
+/** Read `process: command` lines. Commands are summarized, so their arguments are never copied. */
+export function parseProcfile(text: string): Detected {
+  checkSize(text)
+  const nodes: NodeSpec[] = []
+  const seen = new Set<string>()
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(?:#|$)/.test(line)) continue
+    const [, rawName, command = ''] = /^([A-Za-z0-9][A-Za-z0-9_-]*)\s*:(.*)$/.exec(line) ?? []
+    const processName = name(rawName, /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/)
+    if (!processName || seen.has(processName)) continue
+    seen.add(processName)
+    nodes.push(processNode(processName, command.trim()))
+    if (nodes.length > infrastructureNodeLimit) throw new InfrastructureImportError('node-limit')
+  }
+  if (!nodes.length) throw new InfrastructureImportError('empty')
+  return { stack: 'Procfile', nodes }
+}
+
+/** Read `[program:name]` sections and summarized `command` values; other options are ignored. */
+export function parseSupervisord(text: string): Detected {
+  checkSize(text)
+  const programs = new Map<string, string>()
+  let current: string | undefined
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(?:[;#]|$)/.test(line)) continue
+    const section = /^\s*\[([^\]\r\n]*)\]\s*(?:[;#].*)?$/.exec(line)
+    if (section) {
+      const rawName = /^program\s*:\s*(.*)$/i.exec(section[1].trim())?.[1].trim()
+      current = name(rawName, /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/)
+      if (current !== undefined && !programs.has(current)) programs.set(current, '')
+      continue
+    }
+    if (current === undefined || programs.get(current)) continue
+    const setting = /^\s*command\s*=\s*(.*)$/i.exec(line)
+    if (setting) programs.set(current, setting[1])
+  }
+  if (!programs.size) throw new InfrastructureImportError('empty')
+  if (programs.size > infrastructureNodeLimit) throw new InfrastructureImportError('node-limit')
+  return { stack: 'Supervisord', nodes: [...programs].map(([processName, command]) => processNode(processName, command)) }
+}
+
 /** Blank out comments, so commented-out models are not read. Strings are kept, since a URL may contain `//`. */
 function withoutComments(text: string, pattern: RegExp): string {
   return text.replace(pattern, (_match, quoted: string | undefined) => quoted ?? ' ')
@@ -593,6 +676,15 @@ export function parseSqlSchema(text: string): Detected {
   return { stack: 'SQL', nodes: [withTables(schemaDatabase(dialect), [...created, ...referenced])] }
 }
 
+/** Every declaration has to be a `process: command` line with a readable command, so Compose keys such as `version:` or `services:` are not read as a Procfile. */
+function looksLikeProcfile(text: string): boolean {
+  const lines = text.split(/\r?\n/).filter((line) => /^\s*[^#\s]/.test(line))
+  return lines.length > 0 && lines.every((line) => {
+    const [, , command = ''] = /^([A-Za-z0-9][A-Za-z0-9_-]*)\s*:(.*)$/.exec(line) ?? []
+    return commandSummary(command) !== undefined
+  })
+}
+
 /** Route by the first declaration, so Compose environment entries stay inside YAML. */
 export async function parsePastedInfrastructure(text: string, includeDev = false): Promise<Detected> {
   checkSize(text)
@@ -602,9 +694,11 @@ export async function parsePastedInfrastructure(text: string, includeDev = false
     return parseSqlSchema(text)
   }
   if (first.startsWith('{')) return parsePackageJson(text, includeDev)
+  if (/^\[(?:program:|fcgi-program:|supervisord|supervisorctl|include|group:|unix_http_server|inet_http_server)/i.test(first)) return parseSupervisord(text)
   if (/^\[+[\w.-]+\]+\s*(?:#|$)/.test(first)) return parsePyprojectToml(text, includeDev)
   if (/^(?:export\s+)?[\w]+\s*=/.test(first)) return parseEnvExample(text)
   if (/^(?:FROM|ARG)\s+[^:\s]/i.test(first)) return parseDockerfile(text)
+  if (looksLikeProcfile(text)) return parseProcfile(text)
   return { stack: 'Docker Compose', nodes: await parseCompose(text) }
 }
 
@@ -615,6 +709,8 @@ export async function readInfrastructureFile(file: File, includeDev = false) {
     return { stack: 'Terraform', nodes: parseTerraformState(await file.text()), projectName: undefined } as const
   }
   if (/^(?:dockerfile|containerfile)(?:\..+)?$|\.dockerfile$/.test(filename)) return { ...parseDockerfile(await file.text()), projectName: undefined }
+  if (filename === 'procfile' || /^procfile[.-][\w.-]+$/.test(filename)) return { ...parseProcfile(await file.text()), projectName: undefined }
+  if (/^supervisord?\.conf$/.test(filename)) return { ...parseSupervisord(await file.text()), projectName: undefined }
   if (/\.ya?ml$/.test(filename)) {
     return { stack: 'Docker Compose', nodes: await parseCompose(await file.text()), projectName: undefined } as const
   }

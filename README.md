@@ -92,9 +92,9 @@ Press `Cmd+K` on macOS or `Ctrl+K` on Windows and Linux, or select **Search**. F
 
 ### Import infrastructure locally
 
-Choose **Paste configuration** or press **Cmd/Ctrl+Shift+V** outside an editor to open the paste dialog. Paste `.env`, `package.json`, `pyproject.toml`, `Dockerfile` or Docker Compose text and select **Preview infrastructure import**. Parsing runs locally. For `.env` only variable names are used. Choose an existing project or create one in the preview. No clipboard permission is needed, and cancelling the preview leaves the workspace unchanged.
+Choose **Paste configuration** or press **Cmd/Ctrl+Shift+V** outside an editor to open the paste dialog. Paste `.env`, `package.json`, `pyproject.toml`, `Dockerfile`, Docker Compose, `Procfile` or `supervisord.conf` text and select **Preview infrastructure import**. Parsing runs locally. For `.env` only variable names are used. Choose an existing project or create one in the preview. No clipboard permission is needed, and cancelling the preview leaves the workspace unchanged.
 
-Choose **Import infrastructure** and select a Docker Compose YAML file, a `Dockerfile`, a `package.json` or `pyproject.toml` manifest, a Terraform v4 `.tfstate` file or an ORM schema (up to 1 MiB and 100 imported resources). Review the generated project and linked resources, choose an environment, then confirm **Add to workspace**. Import appends records without replacing existing entries; cancel makes no changes. Imported statuses start as paused because this does not monitor the resources.
+Choose **Import infrastructure** and select a Docker Compose YAML file, a `Dockerfile`, a `Procfile`, a `supervisord.conf`, a `package.json` or `pyproject.toml` manifest, a Terraform v4 `.tfstate` file or an ORM schema (up to 1 MiB and 100 imported resources). Review the generated project and linked resources, choose an environment, then confirm **Add to workspace**. Import appends records without replacing existing entries; cancel makes no changes. Imported statuses start as paused because this does not monitor the resources.
 
 Manifest imports add a Node.js or Python service. The preview and service notes list recognized dependency names and script entries as comma-separated runtime tags. Node imports also detect the project stack and linked resources such as PostgreSQL and Redis. The importer uses a validated project name when available and skips unknown dependencies, versions, paths and URLs.
 
@@ -105,6 +105,8 @@ For `package.json`, the importer checks `dependencies`, `optionalDependencies` a
 For `pyproject.toml`, use the PEP 621 `[project]` table with an optional quoted `name` and an optional `dependencies` array of single- or double-quoted strings. Arrays can span lines and include comments and trailing commas. The importer recognizes names such as `fastapi`, `redis` and `psycopg` regardless of case and skips extras, version constraints and markers. The dev option reads `dev` under `[project.optional-dependencies]`. This subset excludes multiline strings, quoted keys, dynamic dependencies, Poetry tables and dependency groups.
 
 For Docker Compose, the port mappings of each service are shown in the preview and saved in its notes. A `Dockerfile` adds one container with its exposed ports, and its base images set the project stack. Host addresses and ports set through variables are left out.
+
+A `Procfile` (`process: command` lines) and a `supervisord.conf` (`[program:name]` sections with a `command`) add one service per process. Each process is classified from its name and command words as a web (`API`), worker or scheduler node, and its notes list `process:<category>` and a short `command:` summary with paths, flags, quotes and variables removed. Other options such as `directory`, `environment`, `numprocs` and `[include]` files are ignored.
 
 From a Prisma `.prisma` file, a Drizzle schema (`.ts` or `.js`) or SQLAlchemy models (`.py`), the importer adds one database with its engine and lists the table or model names in the preview and in its notes. Columns and connection URLs are never copied. If the file does not say which engine it uses, the engine is set to **Other**.
 
