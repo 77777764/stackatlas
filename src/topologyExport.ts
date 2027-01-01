@@ -1,5 +1,5 @@
 import { Position, getSmoothStepPath } from '@xyflow/react'
-import type { ResourceKind } from './model'
+import type { NodeStatus, ResourceKind } from './model'
 
 export type ExportNode = {
   id: string
@@ -9,6 +9,7 @@ export type ExportNode = {
   name: string
   subtitle: string
   status: string
+  nodeStatus?: NodeStatus
 }
 type ExportEdge = { source: string; target: string; label?: string }
 type Palette = {
@@ -18,6 +19,14 @@ type Palette = {
   text: string
   muted: string
   kinds: Record<ResourceKind, { tone: string; edge: string }>
+  nodeStatuses?: Record<NodeStatus, string>
+}
+
+const defaultNodeStatusColors: Record<NodeStatus, string> = {
+  active: '#8ce4b3',
+  planned: '#a5c0ff',
+  warning: '#f3c985',
+  deprecated: '#a4afc3',
 }
 export type ExportOptions = {
   padding?: number
@@ -189,11 +198,14 @@ export function makeTopologySvg(nodes: ExportNode[], edges: ExportEdge[], palett
   const edgeLabels = connections.map(({ text, badge }) => text && badge
     ? `<g class="edge-badge"><rect x="${badge.x}" y="${badge.y}" width="${badge.width}" height="${badge.height}" rx="4" fill="${escapeXml(palette.surface)}"/><text x="${badge.x + badge.width / 2}" y="${badge.y + badge.height / 2}" font-size="11" font-family="monospace" textLength="${badge.width - 10}" lengthAdjust="spacingAndGlyphs" dominant-baseline="central" text-anchor="middle" fill="${escapeXml(palette.text)}">${escapeXml(text)}</text></g>`
     : '').join('')
-  const cards = nodes.map(({ x, y, kind, name, subtitle, status }) => {
+  const cards = nodes.map(({ x, y, kind, name, subtitle, status, nodeStatus }) => {
     const tone = escapeXml(palette.kinds[kind].tone)
+    const dashed = nodeStatus === 'planned' || nodeStatus === 'deprecated' ? ' stroke-dasharray="4 3"' : ''
+    const dotColor = nodeStatus ? escapeXml(palette.nodeStatuses?.[nodeStatus] || defaultNodeStatusColors[nodeStatus]) : ''
+    const dot = nodeStatus ? `\n<circle class="node-status-dot" data-node-status="${escapeXml(nodeStatus)}" cx="${nodeWidth - 10}" cy="13" r="3.5" fill="${dotColor}"/>` : ''
     return `<g transform="translate(${x} ${y})"><title>${escapeXml(name)}</title>
-<rect width="${nodeWidth}" height="${nodeHeight}" rx="7" fill="${escapeXml(palette.surface)}" stroke="${escapeXml(palette.border)}"/>
-<rect x="1" y="6" width="2" height="68" rx="1" fill="${tone}"/>
+<rect width="${nodeWidth}" height="${nodeHeight}" rx="7" fill="${escapeXml(palette.surface)}" stroke="${escapeXml(palette.border)}"${dashed}/>
+<rect x="1" y="6" width="2" height="68" rx="1" fill="${tone}"/>${dot}
 <g clip-path="url(#node-text)">
 <text x="12" y="25" font-size="14" font-weight="600" fill="${escapeXml(palette.text)}">${escapeXml(name)}</text>
 <text x="12" y="46" font-size="12" fill="${escapeXml(palette.muted)}">${escapeXml(subtitle)}</text>

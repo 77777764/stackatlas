@@ -4,7 +4,7 @@ import { exportReminder } from './files'
 import { displayChoice, displayError } from './i18n'
 import { hasSensitiveUrlName, inferNodeFromUrl, type InferredNode } from './inferNodeFromUrl'
 import { usePreferences } from './preferences'
-import { contextLimit, cycles, databaseStatuses, edgeLabel, edgeLabelLimit, outgoingTargets, pruneEdgeLabels, engines, environments, getStatus, isRenewal, kindLabels, makeResource, projectLinks, projectStatuses, resourceKinds, resourceSchema, serviceTypes, type Currency, type Project, type Resource, type ResourceKind } from './model'
+import { contextLimit, cycles, databaseStatuses, edgeLabel, edgeLabelLimit, outgoingTargets, pruneEdgeLabels, engines, environments, getStatus, isRenewal, kindLabels, makeResource, nodeStatuses, nodeStatusLabels, projectLinks, projectStatuses, resourceKinds, resourceSchema, serviceTypes, type Currency, type NodeStatus, type Project, type Resource, type ResourceKind } from './model'
 import { Badge, CloseButton, Field, KindIcon, Modal, kindIcons } from './ui'
 import { demoText } from './demo'
 import { LastTouched } from './ProjectContext'
@@ -81,7 +81,7 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
   function switchKind(nextKind: ResourceKind, current: Resource): Resource {
     if (current.kind === nextKind) return current
     const fresh = makeResource(nextKind, today)
-    const base = { ...fresh, id: current.id, name: current.name, notes: current.notes }
+    const base = { ...fresh, id: current.id, name: current.name, notes: current.notes, ...(current.nodeStatus ? { nodeStatus: current.nodeStatus } : {}) }
     if ('subscriptionIds' in current && 'subscriptionIds' in base) {
       base.subscriptionIds = current.subscriptionIds
     }
@@ -197,7 +197,7 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
         nextSteps: 'Next step', pauseReason: 'Pause reason', databaseIds: 'Linked databases', serviceIds: 'Linked services', subscriptionIds: 'Linked subscriptions',
         engine: 'Engine', environment: 'Environment', provider: 'Provider', cycle: 'Billing cycle',
         amount: 'Amount ({currency})', billsOn: 'Next billing date', notes: 'Notes', serviceType: 'Service type',
-        url: 'Endpoint URL', edgeLabels: 'Connection labels',
+        url: 'Endpoint URL', edgeLabels: 'Connection labels', nodeStatus: 'Node status',
       } as const
       const field = labels[String(issue.path[0]) as keyof typeof labels] ?? 'Resource'
       setError(t('Invalid value at {field}. {detail}', {
@@ -324,6 +324,26 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
                 <input maxLength={edgeLabelLimit} value={edgeLabel(draft, target.id) ?? ''} placeholder="HTTP, gRPC, TCP, SQL" onChange={(event) => editEdgeLabel(target.id, event.target.value)} />
               </Field>)}
             </fieldset>}
+            <Field label={t('Node status')}>
+              <select
+                value={draft.nodeStatus ?? ''}
+                onChange={(event) => {
+                  const value = event.target.value as NodeStatus | ''
+                  if (!value) {
+                    const next = { ...draft }
+                    delete next.nodeStatus
+                    setDraft(next)
+                  } else {
+                    setDraft({ ...draft, nodeStatus: value })
+                  }
+                }}
+              >
+                <option value="">{t('None')}</option>
+                {nodeStatuses.map((option) => (
+                  <option key={option} value={option}>{t(nodeStatusLabels[option])}</option>
+                ))}
+              </select>
+            </Field>
             <Field label={t('Notes')}><textarea maxLength={contextLimit} value={demoText(draft.id, draft.notes, t)} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} rows={3} placeholder={draft.kind === 'database' || draft.kind === 'service' ? t('Organizational metadata only. Leave out credentials.') : undefined} /></Field>
           </fieldset>
           {existing && resource.kind === 'project' && <>

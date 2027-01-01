@@ -3,7 +3,7 @@ import { ArrowLeftRight, ArrowRight } from 'lucide-react'
 import type { Backup } from './backupDiff'
 import { describeBackupError, EncryptedBackupError, readBackup } from './files'
 import { displayChoice, type Message } from './i18n'
-import { kindLabels, type Currency, type Resource } from './model'
+import { kindLabels, nodeStatusLabels, type Currency, type NodeStatus, type Resource } from './model'
 import { usePreferences } from './preferences'
 import { CloseButton, KindIcon, Modal } from './ui'
 import { compareWorkspaces, type Connection } from './workspaceDiff'
@@ -17,9 +17,9 @@ const fieldLabels: Record<string, Message> = {
   pauseReason: 'Pause reason', activity: 'Activity', registrar: 'Registrar', expiresOn: 'Domain expiry date', autoRenew: 'Auto-renew',
   nameservers: 'Nameservers', sslExpiresOn: 'SSL expiry date',
   annualCost: 'Annual cost', engine: 'Engine', environment: 'Environment', provider: 'Provider', cycle: 'Billing cycle',
-  amount: 'Amount', billsOn: 'Next billing date', serviceType: 'Service type', url: 'Endpoint URL',
+  amount: 'Amount', billsOn: 'Next billing date', serviceType: 'Service type', url: 'Endpoint URL', nodeStatus: 'Node status',
 }
-const choices = new Set(['status', 'engine', 'environment', 'cycle', 'serviceType'])
+const choices = new Set(['status', 'engine', 'environment', 'cycle', 'serviceType', 'nodeStatus'])
 
 /** Compares two backups, or one with the saved workspace. It only reads: nothing is imported or stored. */
 export function CompareSnapshots({ current, close }: { current: Backup; close: () => void }) {
@@ -81,6 +81,7 @@ export function CompareSnapshots({ current, close }: { current: Backup; close: (
     if (field === 'nameservers' && Array.isArray(value)) return value.join(', ')
     const text = String(value)
     if (field === 'expiresOn' || field === 'sslExpiresOn' || field === 'billsOn') return date(text)
+    if (field === 'nodeStatus' && Object.hasOwn(nodeStatusLabels, text)) return t(nodeStatusLabels[text as NodeStatus])
     return choices.has(field) ? t(text === 'Synced' ? 'Live' : text as Message) : text
   }
 
