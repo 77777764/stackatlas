@@ -6,7 +6,7 @@ const portLimit = 20
 // Table names are saved in the notes, so they have to fit in contextLimit.
 const tableTextLimit = 2000
 
-export type NodeSpec = { name: string; ports?: string[]; tables?: string[] } & (
+export type NodeSpec = { name: string; ports?: string[]; tables?: string[]; runtimeTags?: string[] } & (
   | { kind: 'service'; serviceType: Service['serviceType'] }
   | { kind: 'database'; engine: Database['engine'] }
 )
@@ -255,25 +255,94 @@ function stackLabel(labels: string[]): string {
   return kept.length ? `${kept.join(' + ')}${suffix}` : 'Node.js'
 }
 
-/** Read dependency names only; scripts, versions and registry URLs are never copied. */
-export function parsePackageJson(text: string): Detected {
+function runtimeService(runtime: string, runtimeTags: string[]): NodeSpec {
+  return { kind: 'service', name: `${runtime} service`, serviceType: 'API', runtimeTags }
+}
+
+function runtimeScriptTags(hasEntry: (entry: string) => boolean, includeDev: boolean): string[] {
+  return ['start', 'serve', 'worker', ...(includeDev ? ['dev'] : [])]
+    .filter(hasEntry).map((entry) => `script:${entry}`)
+}
+
+/** Only known dependency and entry names reach the preview. */
+export function parsePackageJson(text: string, includeDev = false): Detected {
   checkSize(text)
   let parsed: unknown
   try { parsed = JSON.parse(text) } catch { throw new InfrastructureImportError('syntax') }
   const pkg = object(parsed)
   if (!pkg) throw new InfrastructureImportError('format')
   const deps = new Set<string>()
-  for (const field of ['dependencies', 'devDependencies', 'peerDependencies']) {
+  let hasGroup = false
+  for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
     const group = object(pkg[field])
-    if (group) for (const dep of Object.keys(group)) deps.add(dep)
+    if (!group) continue
+    hasGroup = true
+    if (field === 'devDependencies' && !includeDev) continue
+    for (const dep of Object.keys(group)) deps.add(dep)
   }
-  if (!deps.size && typeof pkg.name !== 'string') throw new InfrastructureImportError('format')
+  const scripts = object(pkg.scripts)
+  const entries = runtimeScriptTags((key) => typeof scripts?.[key] === 'string', includeDev)
+  if (!hasGroup && !scripts && typeof pkg.name !== 'string') throw new InfrastructureImportError('format')
   const stack = [...deps].map((dep) => stackPackages.get(dep)).filter((label) => label !== undefined)
   const nodes = dedupe([...deps].map((dep) => packageNodes.get(dep)).filter((node) => node !== undefined))
-  if (!stack.length && !nodes.length) throw new InfrastructureImportError('empty')
-  const rawName = typeof pkg.name === 'string' ? pkg.name.replace(/^@[^/]+\//, '') : ''
+  if (!stack.length && !nodes.length && !entries.length) throw new InfrastructureImportError('empty')
+  const rawName = typeof pkg.name === 'string' ? pkg.name.replace(/^@[a-zA-Z0-9][a-zA-Z0-9._-]*\//, '') : ''
   const projectName = name(rawName, /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/)
+  const tags = [...deps].filter((dep) => stackPackages.has(dep) || packageNodes.has(dep))
+  nodes.unshift(runtimeService('Node.js', [...tags, ...entries]))
   return { stack: stack.length ? stackLabel(stack) : 'Node.js', nodes, projectName }
+}
+
+const pythonPackages = new Set(['fastapi', 'flask', 'django', 'uvicorn', 'sqlalchemy', 'sqlmodel', 'psycopg', 'psycopg-binary', 'psycopg2', 'psycopg2-binary', 'djangorestframework', 'asyncpg', 'redis', 'celery'])
+const pythonTools = new Set(['pytest', 'ruff', 'mypy'])
+
+/** PEP 621 literal string arrays only. Mask strings before looking for tables or keys. */
+export function parsePyprojectToml(text: string, includeDev = false): Detected {
+  checkSize(text)
+  if (text.includes('\0')) throw new InfrastructureImportError('syntax')
+  const strings: string[] = []
+  const masked = text.replace(/#[^\n]*|"""|'''|"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|["']/g, (token) => {
+    if (token.startsWith('#')) return ''
+    if (token.length === 1 || token === '"""' || token === "'''") throw new InfrastructureImportError('format')
+    strings.push(token.slice(1, -1))
+    return `\0${strings.length - 1}\0`
+  })
+  let project = false
+  let projectName: string | undefined
+  const dependencies = new Set<string>()
+  const scriptTags = new Set<string>()
+  const sections = masked.split(/^[ \t]*(?=\[)/m)
+  for (const section of sections) {
+    const header = /^\[([^\]\n]+)\][ \t]*\r?$/m.exec(section)
+    if (!header || header.index !== 0) continue
+    const runtime = header[1] === 'project'
+    const body = section.slice(header[0].length)
+    if (header[1] === 'project.scripts') {
+      project = true
+      const entries = runtimeScriptTags((key) => new RegExp(`^[ \\t]*${key}[ \\t]*=[ \\t]*\\x00\\d+\\x00[ \\t]*\\r?$`, 'm').test(body), includeDev)
+      for (const entry of entries) scriptTags.add(entry)
+      continue
+    }
+    if (!runtime && !(includeDev && header[1] === 'project.optional-dependencies')) continue
+    if (runtime) {
+      project = true
+      const label = /^[ \t]*name[ \t]*=[ \t]*\0(\d+)\0[ \t]*\r?$/m.exec(body)
+      if (label) projectName = name(strings[Number(label[1])], /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/)
+    }
+    const key = runtime ? 'dependencies' : 'dev'
+    const assignment = new RegExp(`^[ \\t]*${key}[ \\t]*=[ \\t]*`, 'm').exec(body)
+    if (!assignment) continue
+    const array = /^\[\s*(?:\0\d+\0\s*(?:,\s*\0\d+\0\s*)*,?\s*)?\][ \t]*\r?$/m.exec(body.slice(assignment.index + assignment[0].length))
+    if (!array || array.index !== 0) throw new InfrastructureImportError('format')
+    for (const [, index] of array[0].matchAll(/\0(\d+)\0/g)) {
+      const dep = /^\s*([a-z\d][a-z\d._-]*)\s*(?=$|[\[<>=!~;@ (])/i.exec(strings[Number(index)])?.[1].toLowerCase()
+      if (dep && (pythonPackages.has(dep) || (includeDev && pythonTools.has(dep)))) dependencies.add(dep)
+    }
+  }
+  if (!project) throw new InfrastructureImportError('format')
+  const tags = [...dependencies, ...scriptTags]
+  if (!tags.length) throw new InfrastructureImportError('empty')
+  return { stack: 'Python', projectName, nodes: [runtimeService('Python', tags)] }
 }
 
 /** Read key names only: each line is cut at the first `=` and the value is discarded unread. */
@@ -525,20 +594,21 @@ export function parseSqlSchema(text: string): Detected {
 }
 
 /** Route by the first declaration, so Compose environment entries stay inside YAML. */
-export async function parsePastedInfrastructure(text: string): Promise<Detected> {
+export async function parsePastedInfrastructure(text: string, includeDev = false): Promise<Detected> {
   checkSize(text)
   const first = text.split(/\r?\n/).find((line) => /^\s*[^#\s]/.test(line))?.trimStart()
   if (!first) throw new InfrastructureImportError('empty')
-  if (first.startsWith('{')) return parsePackageJson(text)
   if (/^(?:CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMPORARY|TEMP|UNLOGGED)\s+)?TABLE|PRAGMA|--|\/\*)/i.test(first) && /\bCREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMPORARY|TEMP|UNLOGGED)\s+)?TABLE\b/i.test(text)) {
     return parseSqlSchema(text)
   }
+  if (first.startsWith('{')) return parsePackageJson(text, includeDev)
+  if (/^\[+[\w.-]+\]+\s*(?:#|$)/.test(first)) return parsePyprojectToml(text, includeDev)
   if (/^(?:export\s+)?[\w]+\s*=/.test(first)) return parseEnvExample(text)
   if (/^(?:FROM|ARG)\s+[^:\s]/i.test(first)) return parseDockerfile(text)
   return { stack: 'Docker Compose', nodes: await parseCompose(text) }
 }
 
-export async function readInfrastructureFile(file: File) {
+export async function readInfrastructureFile(file: File, includeDev = false) {
   if (file.size > infrastructureFileLimit) throw new InfrastructureImportError('file-size')
   const filename = file.name.toLowerCase()
   if (filename.endsWith('.tfstate')) {
@@ -552,7 +622,8 @@ export async function readInfrastructureFile(file: File) {
   if (/\.[cm]?[jt]s$/.test(filename)) return { ...parseDrizzleSchema(await file.text()), projectName: undefined }
   if (filename.endsWith('.py')) return { ...parseSqlAlchemyModels(await file.text()), projectName: undefined }
   if (filename.endsWith('.sql')) return { ...parseSqlSchema(await file.text()), projectName: undefined }
-  if (filename === 'package.json') return parsePackageJson(await file.text())
+  if (filename === 'package.json') return parsePackageJson(await file.text(), includeDev)
+  if (filename === 'pyproject.toml') return parsePyprojectToml(await file.text(), includeDev)
   if (filename === '.env.example' || filename === '.env.sample' || filename === 'env.example') {
     return parseEnvExample(await file.text())
   }
@@ -562,17 +633,18 @@ export async function readInfrastructureFile(file: File) {
 export function makeInfrastructureMembers(
   nodes: readonly NodeSpec[], environment: Service['environment'], portsNote = (ports: string) => `Ports: ${ports}`,
   tablesNote = (tables: string) => `Tables: ${tables}`,
+  runtimeNote = (tags: string) => `Runtime tags: ${tags}`,
 ): (Database | Service)[] {
-  return nodes.map(({ ports, tables, ...node }) => ({
-    ...node, id: crypto.randomUUID(), notes: ports ? portsNote(ports.join(', ')) : tables ? tablesNote(tables.join(', ')) : '', environment, status: 'Paused', subscriptionIds: [],
+  return nodes.map(({ ports, tables, runtimeTags, ...node }) => ({
+    ...node, id: crypto.randomUUID(), notes: ports ? portsNote(ports.join(', ')) : tables ? tablesNote(tables.join(', ')) : runtimeTags ? runtimeNote(runtimeTags.join(', ')) : '', environment, status: 'Paused', subscriptionIds: [],
   }))
 }
 
 export function makeInfrastructureResources(
   nodes: readonly NodeSpec[], projectName: string, stack: string, environment: Service['environment'],
-  portsNote?: (ports: string) => string, tablesNote?: (tables: string) => string,
+  portsNote?: (ports: string) => string, tablesNote?: (tables: string) => string, runtimeNote?: (tags: string) => string,
 ): Resource[] {
-  const members = makeInfrastructureMembers(nodes, environment, portsNote, tablesNote)
+  const members = makeInfrastructureMembers(nodes, environment, portsNote, tablesNote, runtimeNote)
   const project: Project = {
     kind: 'project', id: crypto.randomUUID(), name: projectName, notes: '', repository: '',
     stack, status: 'Paused', nextSteps: '', subscriptionIds: [],
