@@ -601,6 +601,15 @@ const portuguese = {
   '{matched} of {total} shown': '{matched} de {total} visíveis',
   'Toggle {layer} layer': 'Alternar camada {layer}',
   'No resources match the current filter.': 'Nenhum recurso corresponde ao filtro atual.',
+  'Possible credentials': 'Possíveis credenciais',
+  'Possible credentials in notes': 'Possíveis credenciais nas notas',
+  '{count} nodes may contain secrets ({kinds}). Redact them before exporting or sharing a snapshot.': '{count} nós podem conter segredos ({kinds}). Oculte-os antes de exportar ou compartilhar um snapshot.',
+  'Redact': 'Ocultar',
+  'Notes redacted': 'Notas ocultadas',
+  'GitHub token': 'Token do GitHub',
+  'AWS access key': 'Chave de acesso da AWS',
+  'API key': 'Chave de API',
+  'Bearer token': 'Token Bearer',
 } as const
 
 export type Message = keyof typeof portuguese

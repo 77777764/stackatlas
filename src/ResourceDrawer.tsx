@@ -11,6 +11,8 @@ import { LastTouched } from './ProjectContext'
 import { formatArchitecture, type ArchitectureFormat } from './architecture'
 import { EndpointHealth } from './EndpointHealth'
 import { DomainFields } from './DomainFields'
+import { SecretWarning } from './SecretWarning'
+import { redactSecrets, scanResources } from './secretScan'
 
 function Choices({ options, value, onChange, 'aria-labelledby': labelledBy }: { options: readonly string[]; value: string; onChange: (value: string) => void; 'aria-labelledby'?: string }) {
   const { t } = usePreferences()
@@ -235,6 +237,7 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
       <form className="drawer-form" noValidate onSubmit={submit}>
         <div className="drawer-body">
           {error && <p role="alert" className="form-error">{error}</p>}
+          <SecretWarning findings={scanResources([draft])} onRedact={() => setDraft({ ...draft, notes: redactSecrets(draft.notes) })} />
           {existing && <EndpointHealth resource={draft} />}
           <fieldset className="form-fields" disabled={working}>
             {draft.kind === 'project' && <>

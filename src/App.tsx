@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowDownToLine, ArrowLeftRight, ArrowUpRight, ArrowUpToLine, CalendarDays, Check, ClipboardPaste, ChevronDown, ChevronRight, Database, FlaskConical, FolderKanban, HardDrive, Keyboard, Languages, Link2, Network, Plus, QrCode, RotateCcw, Search, SunMoon } from 'lucide-react'
 import { appendWorkspaceResources, deleteResource, duplicateProject, duplicateResource, initializeWorkspace, observeResourceChanges, readWorkspace, replaceWorkspace, restoreResourceSnapshot, reorderQueueProject, restoreBackup, saveResource, setMonthlyCap, setWorkspaceCurrency } from './storage'
@@ -18,6 +18,8 @@ import { ExecutionQueue } from './ExecutionQueue'
 import { formatHandoff, formatProjectMarkdown, type ProjectMarkdownOptions } from './handoff'
 import { QuickContext } from './ProjectContext'
 import { OfflineStatus } from './OfflineStatus'
+import { SecretWarning } from './SecretWarning'
+import { redactResource, scanResources } from './secretScan'
 import { ResourceDrawer } from './ResourceDrawer'
 import { CompareSnapshots } from './CompareSnapshots'
 import { SnapshotQr } from './SnapshotQr'
@@ -725,6 +727,25 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
 
   const screenProps = { resources, today, inspect }
   const canvasFocus = viewFocus?.view === 'topology' && resources.some(({ id }) => id === viewFocus.id) ? viewFocus : null
+  // Credentials pasted into notes are flagged before anything is exported or shared.
+  const secretFindings = useMemo(() => (ready ? scanResources(resources) : []), [ready, resources])
+
+  async function redactSecretNotes() {
+    if (!ready || busy || !secretFindings.length) return
+    setBusy(true)
+    try {
+      for (const { id } of secretFindings) {
+        const resource = resources.find((item) => item.id === id)
+        if (resource) await saveResource(redactResource(resource), resource, currency)
+      }
+      setSelection(null)
+      setToast({ message: 'Notes redacted' })
+    } catch {
+      setToast({ message: 'The browser could not update this workspace.', error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <div className="app-shell">
@@ -809,6 +830,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
               <button type="button" className="button primary" disabled={busy} onClick={importSnapshot}>{t('Import into workspace')}</button>
             </div>
           </section>}
+          {ready && <SecretWarning findings={secretFindings} onRedact={() => void redactSecretNotes()} />}
           {!ready && !query?.error && !initializationError && <div className="panel notice" role="status">{t('Opening browser storage…')}</div>}
           {!ready && (query?.error || initializationError) && <div className="panel notice" role="alert">{t('IndexedDB could not open. Check your browser’s site storage settings and reload.')}</div>}
           {ready && view === 'topology' && <>
