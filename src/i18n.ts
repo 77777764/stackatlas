@@ -131,7 +131,7 @@ const portuguese = {
   'Choose an infrastructure file under 1 MiB.': 'Escolha um arquivo de infraestrutura de até 1 MiB.',
   'The infrastructure file could not be parsed.': 'Não foi possível interpretar o arquivo de infraestrutura.',
   'The infrastructure file could not be read.': 'Não foi possível ler o arquivo de infraestrutura.',
-  'Choose a Terraform v4 state (.tfstate), Docker Compose YAML, Dockerfile, package.json, .env.example, Prisma, Drizzle or SQLAlchemy schema file.': 'Escolha um arquivo de estado Terraform v4 (.tfstate), um YAML do Docker Compose, um Dockerfile, um package.json, um .env.example ou um arquivo de schema do Prisma, Drizzle ou SQLAlchemy.',
+  'Choose a Terraform v4 state (.tfstate), Docker Compose YAML, Dockerfile, package.json, .env.example, SQL (.sql), Prisma, Drizzle or SQLAlchemy schema file.': 'Escolha um arquivo de estado Terraform v4 (.tfstate), um YAML do Docker Compose, um Dockerfile, um package.json, um .env.example, um SQL (.sql) ou um arquivo de schema do Prisma, Drizzle ou SQLAlchemy.',
   'Imported project': 'Projeto importado',
   'No supported resources were found.': 'Nenhum recurso compatível foi encontrado.',
   'Import at most 100 resources at a time.': 'Importe no máximo 100 recursos por vez.',

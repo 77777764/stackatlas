@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parseSqlAlchemyModels, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
+import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parseSqlAlchemyModels, parseSqlSchema, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
 import { exportSchema } from '../src/model'
 
 const redact = 'SHOULD_NOT_APPEAR'
@@ -409,4 +409,77 @@ test('ORM schemas are recognized by file name and their tables are saved in the 
   const resources = makeInfrastructureResources(nodes, 'Sample', stack, 'Local')
   assert.match(resources[1].notes, /^Tables: Model0, Model1, /)
   assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
+})
+
+test('SQL schema DDL extracts dialect, CREATE TABLE and REFERENCES table names without comments or literals', async () => {
+  const pgSql = `
+-- CREATE TABLE ignored_comment (id int);
+/* CREATE TABLE ignored_block (id int); */
+CREATE TABLE IF NOT EXISTS public."users" (
+  id BIGSERIAL PRIMARY KEY,
+  secret TEXT DEFAULT '${redact}',
+  org_id INT REFERENCES public.organizations(id)
+);
+CREATE TABLE orders (
+  id SERIAL PRIMARY KEY,
+  user_id INT REFERENCES users(id),
+  payload JSONB
+);
+`
+  const detected = parseSqlSchema(pgSql)
+  assert.deepEqual(detected, {
+    stack: 'SQL',
+    nodes: [{ kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL', tables: ['users', 'orders', 'organizations'] }],
+  })
+  assert.ok(!JSON.stringify(detected).includes(redact))
+  assert.deepEqual(await parsePastedInfrastructure(pgSql), detected)
+  assert.deepEqual(await readInfrastructureFile(new File([pgSql], 'schema.sql')), { ...detected, projectName: undefined })
+
+  const mysqlSql = 'CREATE TABLE `accounts` (id INT AUTO_INCREMENT PRIMARY KEY) ENGINE=InnoDB;'
+  assert.deepEqual(parseSqlSchema(mysqlSql), {
+    stack: 'SQL',
+    nodes: [{ kind: 'database', name: 'MySQL', engine: 'MySQL', tables: ['accounts'] }],
+  })
+
+  const sqliteSql = 'CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT);'
+  assert.deepEqual(parseSqlSchema(sqliteSql), {
+    stack: 'SQL',
+    nodes: [{ kind: 'database', name: 'SQLite', engine: 'SQLite', tables: ['sessions'] }],
+  })
+
+  const genericSql = 'CREATE TABLE items (id INT PRIMARY KEY);'
+  assert.deepEqual(parseSqlSchema(genericSql), {
+    stack: 'SQL',
+    nodes: [{ kind: 'database', name: 'Database', engine: 'Other', tables: ['items'] }],
+  })
+
+  assert.throws(() => parseSqlSchema('SELECT 1;'), { code: 'empty' })
+  assert.throws(() => parseSqlSchema('a'.repeat(infrastructureFileLimit + 1)), { code: 'file-size' })
+})
+
+test('SQL import ignores literal DDL and recognizes temporary tables', async () => {
+  const sql = "CREATE TEMP TABLE actual (label TEXT DEFAULT 'REFERENCES private_label');\n" +
+    "INSERT INTO actual VALUES ($tag$CREATE TABLE private_seed (id SERIAL)$tag$);"
+  const result = parseSqlSchema(sql)
+  assert.deepEqual(result.nodes[0].tables, ['actual'])
+  assert.equal(result.nodes[0].kind === 'database' && result.nodes[0].engine, 'Other')
+  assert.deepEqual(await parsePastedInfrastructure(sql), result)
+})
+
+test('COPY data with format options is rejected before previewing files or pasted SQL', async () => {
+  const sql = 'CREATE TABLE notes (label text);\nCOPY notes FROM STDIN WITH (FORMAT csv);\nREFERENCES private_row\n\\.'
+  assert.throws(() => parseSqlSchema(sql), { code: 'format' })
+  await assert.rejects(readInfrastructureFile(new File([sql], 'dump.sql')), { code: 'format' })
+  await assert.rejects(parsePastedInfrastructure(sql), { code: 'format' })
+})
+
+test('array defaults keep bracket characters and DDL-looking text inside strings', () => {
+  const sql = "CREATE TABLE [notes] (labels text[] DEFAULT ARRAY['] REFERENCES private_label'], owner int REFERENCES [users](id));"
+  assert.deepEqual(parseSqlSchema(sql).nodes[0].tables, ['notes', 'users'])
+})
+
+test('ambiguous MySQL double-quote escapes never expose default values', () => {
+  const sql = String.raw`CREATE TABLE notes (label TEXT DEFAULT "a\" REFERENCES private_label");`
+  assert.throws(() => parseSqlSchema(sql), { code: 'format' })
+  assert.deepEqual(parseSqlSchema('CREATE TABLE stdin (id int); SELECT * FROM stdin;').nodes[0].tables, ['stdin'])
 })
