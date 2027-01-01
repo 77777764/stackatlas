@@ -87,6 +87,7 @@ const portuguese = {
   'Diagram export options': 'Opções de exportação do diagrama',
   'Mermaid direction': 'Direção do Mermaid',
   'Copy Mermaid': 'Copiar Mermaid',
+  'Copy PlantUML': 'Copiar PlantUML',
   'Copy README snippet': 'Copiar trecho para README',
   'README snippet copied to clipboard.': 'Trecho para README copiado para a área de transferência.',
   'Architecture': 'Arquitetura',

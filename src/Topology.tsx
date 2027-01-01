@@ -10,7 +10,7 @@ import { demoText } from './demo'
 import { downloadBlob } from './files'
 import { makeTopologyHtml } from './topologyHtml'
 import { formatReadmeSnippet } from './handoff'
-import { canExportPng, defaultExportPadding, makeTopologyMermaid, makeTopologyPng, makeTopologySvg, maxExportPadding, placeEdgeBadge, topologyConnectionPath, type DiagramRect, type MermaidDirection, type PngScale } from './topologyExport'
+import { canExportPng, defaultExportPadding, makeTopologyMermaid, makeTopologyPlantUml, makeTopologyPng, makeTopologySvg, maxExportPadding, placeEdgeBadge, topologyConnectionPath, type DiagramRect, type MermaidDirection, type PngScale } from './topologyExport'
 import { SNAP_GRID_SIZE, autoLayout, mergePositions, snapPosition, withPositions, type LayoutDirection, type Position as LayoutPosition, type PositionMap } from './layout'
 import { dependencyFocus } from './dependencyFocus'
 import { computeTopologyFilter, toggleHiddenKind } from './topologyFilter'
@@ -430,10 +430,12 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [mode, dependencyMode, dragging, duplicateDisabled, duplicateResource, anchor, selectedNodes])
-  async function copyDiagram(format: 'mermaid' | 'readme') {
+  async function copyDiagram(format: 'mermaid' | 'readme' | 'plantuml') {
     setExportError(null)
     setExportNotice(null)
-    const diagram = makeTopologyMermaid(nodes.map(({ id, data: { resource } }) => ({ id, kind: resource.kind, name: resource.name })), format === 'readme' ? edges.map(({ source, target }) => ({ source, target })) : edges, mermaidDirection)
+    const diagram = format === 'plantuml'
+      ? makeTopologyPlantUml(nodes.map(({ id, data: { resource } }) => ({ id, kind: resource.kind, name: resource.name })), edges)
+      : makeTopologyMermaid(nodes.map(({ id, data: { resource } }) => ({ id, kind: resource.kind, name: resource.name })), format === 'readme' ? edges.map(({ source, target }) => ({ source, target })) : edges, mermaidDirection)
     if (!diagram) return
     try {
       await navigator.clipboard.writeText(format === 'readme' ? formatReadmeSnippet(nodes.map(({ data }) => data.resource), diagram, t) : diagram)
@@ -510,6 +512,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
               <label className="export-field"><span>{t('Mermaid direction')}</span><select value={mermaidDirection} onChange={(event) => setMermaidDirection(event.target.value as MermaidDirection)}><option value="LR">flowchart LR</option><option value="TD">graph TD</option></select></label>
               <div className="export-buttons">
                 <button type="button" className="button export-wide" onClick={() => void copyDiagram('mermaid')}>{t('Copy Mermaid')}</button>
+                <button type="button" className="button export-wide" onClick={() => void copyDiagram('plantuml')}>{t('Copy PlantUML')}</button>
                 <button type="button" className="button export-wide" onClick={() => void copyDiagram('readme')}>{t('Copy README snippet')}</button>
               </div>
             </div>

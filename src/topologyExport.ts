@@ -80,6 +80,42 @@ export function makeTopologyMermaid(nodes: MermaidNode[], edges: ExportEdge[], d
   return lines.join('\n')
 }
 
+function plantUmlLabel(value: string) {
+  return value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/"/g, "'")
+}
+
+/**
+ * Serialize the topology graph as a PlantUML component diagram, ready to paste
+ * into an RFC, ADR or Confluence page. Component ids are positional so arbitrary
+ * resource ids (including PlantUML keywords) cannot break the syntax, and edges
+ * pointing at unknown nodes or repeating an earlier edge are dropped.
+ * Returns null for an empty graph, mirroring makeTopologyMermaid.
+ */
+export function makeTopologyPlantUml(nodes: MermaidNode[], edges: ExportEdge[]) {
+  const unique = nodes.filter((node, index) => nodes.findIndex((item) => item.id === node.id) === index)
+  if (!unique.length) return null
+  const componentId = new Map(unique.map((node, index) => [node.id, `c${index}`]))
+  const lines = ['@startuml']
+  for (const { kind, label } of mermaidGroups) {
+    const members = unique.filter((node) => node.kind === kind)
+    if (!members.length) continue
+    lines.push(`package "${label}" {`)
+    for (const node of members) lines.push(`  component "${plantUmlLabel(node.name)}" as ${componentId.get(node.id)}`)
+    lines.push('}')
+  }
+  const seen = new Set<string>()
+  for (const { source, target, label } of edges) {
+    const from = componentId.get(source), to = componentId.get(target)
+    if (!from || !to || seen.has(`${from}->${to}`)) continue
+    seen.add(`${from}->${to}`)
+    const text = plantUmlLabel(label ?? '')
+    lines.push(`  ${from} --> ${to}${text ? ` : ${text}` : ''}`)
+  }
+  lines.push('@enduml', '')
+  return lines.join('\n')
+}
+
 const nodeWidth = 195
 const nodeHeight = 80
 export type DiagramRect = { x: number; y: number; width: number; height: number }
