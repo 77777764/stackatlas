@@ -105,15 +105,20 @@ function withPorts(node: NodeSpec, labels: (string | undefined)[]): NodeSpec {
   return ports.length ? { ...node, ports } : node
 }
 
-/** Inspect only direct YAML mappings. Aliases, environment, commands, and external includes are never resolved. */
-export async function parseCompose(text: string): Promise<NodeSpec[]> {
-  if (new TextEncoder().encode(text).byteLength > infrastructureFileLimit) throw new InfrastructureImportError('file-size')
-  const { isMap, isScalar, isSeq, parseDocument } = await import('yaml')
+/** Read a YAML document without resolving aliases, so only its literal text is inspected. */
+async function yamlRoot(text: string): Promise<unknown> {
+  checkSize(text)
+  const { parseDocument } = await import('yaml')
   let document: ReturnType<typeof parseDocument>
   try { document = parseDocument(text, { version: '1.2', schema: 'core', stringKeys: true }) }
   catch { throw new InfrastructureImportError('syntax') }
   if (document.errors.length) throw new InfrastructureImportError('syntax')
-  const root = document.contents
+  return document.contents
+}
+
+/** Inspect only direct YAML mappings. Aliases, environment, commands, and external includes are never resolved. */
+async function composeNodes(root: unknown): Promise<NodeSpec[]> {
+  const { isMap, isScalar, isSeq } = await import('yaml')
   if (!isMap(root)) throw new InfrastructureImportError('format')
   const services = root.get('services', true)
   if (!isMap(services)) throw new InfrastructureImportError('format')
@@ -135,6 +140,139 @@ export async function parseCompose(text: string): Promise<NodeSpec[]> {
   }
   if (!nodes.length) throw new InfrastructureImportError('empty')
   return nodes
+}
+
+export async function parseCompose(text: string): Promise<NodeSpec[]> {
+  return composeNodes(await yamlRoot(text))
+}
+
+function deployTarget(label: string): NodeSpec {
+  return { kind: 'service', name: label, serviceType: 'API' }
+}
+
+/** Known GitHub Actions publishers and the deploy target they reach. */
+const workflowActions: [RegExp, string][] = [
+  [/^vercel\//, 'Vercel'],
+  [/^amondnet\/vercel-action$/, 'Vercel'],
+  [/^netlify\//, 'Netlify'],
+  [/\/[^/]*netlify[^/]*$/, 'Netlify'],
+  [/^superfly\//, 'Fly.io'],
+  [/^aws-actions\/|^aws\//, 'AWS'],
+  [/^google-github-actions\//, 'Google Cloud'],
+  [/^azure\//, 'Azure'],
+  [/^cloudflare\//, 'Cloudflare'],
+  [/^digitalocean\//, 'DigitalOcean'],
+  [/^docker\/(?:build-push-action|login-action)$/, 'Docker Hub'],
+  [/^heroku\//, 'Heroku'],
+  [/^railwayapp\//, 'Railway'],
+  [/^actions\/deploy-pages$|\/github-pages[^/]*$/, 'GitHub Pages'],
+  [/^supabase\//, 'Supabase'],
+]
+
+/** Literal host names only; expressions and secret references are left out. */
+function sshHostName(host: string): string | undefined {
+  return name(host.trim(), /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,63}$/)?.toLowerCase()
+}
+
+function sshNode(host: string | undefined): NodeSpec {
+  return deployTarget(host ? `SSH ${host}` : 'SSH host')
+}
+
+/** Registry domains name a target; the image tags and credentials beside them are never copied. */
+function registryTargets(value: string): NodeSpec[] {
+  const targets: NodeSpec[] = []
+  if (/ghcr\.io\//i.test(value)) targets.push(deployTarget('GHCR'))
+  if (/(?:docker\.io|registry\.hub\.docker\.com)\//i.test(value)) targets.push(deployTarget('Docker Hub'))
+  return targets
+}
+
+/** Read `owner/repo[/path]@ref` and map known publishers to their deploy target. */
+function actionTargets(uses: string, host?: string): NodeSpec[] {
+  const reference = uses.trim().split('@')[0].toLowerCase()
+  if (reference.startsWith('./') || reference.startsWith('../')) return []
+  const target = workflowActions.find(([pattern]) => pattern.test(reference))?.[1]
+  if (target) return [deployTarget(target)]
+  // Forks and vendored copies keep the `ssh-action` repository name.
+  if (/\/ssh-action$/.test(reference)) return [sshNode(host)]
+  return registryTargets(reference)
+}
+
+/** Read command text only; expressions, environment values and credentials inside it are ignored. */
+function commandTargets(run: string): NodeSpec[] {
+  const targets: NodeSpec[] = []
+  if (/\bvercel\b/i.test(run)) targets.push(deployTarget('Vercel'))
+  if (/\bnetlify\s+deploy\b/i.test(run)) targets.push(deployTarget('Netlify'))
+  if (/\bfly(?:ctl)?\s+(?:deploy|launch)\b/i.test(run)) targets.push(deployTarget('Fly.io'))
+  if (/\baws\s+(?:s3|sync|cloudfront|ecs|ecr|lambda|amplify|cloudformation|deploy)\b/i.test(run)) targets.push(deployTarget('AWS'))
+  if (/\bgcloud\s+run\s+deploy\b|\bgsutil\b/i.test(run)) targets.push(deployTarget('Google Cloud'))
+  if (/\baz\s+(?:login|aks|webapp|container|storage)\b/i.test(run)) targets.push(deployTarget('Azure'))
+  if (/\bwrangler\s+(?:deploy|publish)\b/i.test(run)) targets.push(deployTarget('Cloudflare'))
+  if (/\bdoctl\s+(?:apps|compute)\b/i.test(run)) targets.push(deployTarget('DigitalOcean'))
+  if (/\bheroku\s+(?:container|stack|releases)\b/i.test(run)) targets.push(deployTarget('Heroku'))
+  if (/\bdocker\s+push\b|\bdocker\s+buildx\s+build\b[^\n]*--push\b/i.test(run) && !/ghcr\.io\//i.test(run)) {
+    targets.push(deployTarget('Docker Hub'))
+  }
+  targets.push(...registryTargets(run))
+  for (const [, host] of run.matchAll(/\b(?:ssh|scp|rsync)\b[^\n]*?[\s:](?:[\w.-]+@)?([a-z0-9][a-z0-9.-]*\.[a-z]{2,})/gi)) {
+    const label = sshHostName(host)
+    if (label) targets.push(sshNode(label))
+  }
+  return targets
+}
+
+/**
+ * Map the deploy targets of a GitHub Actions workflow. Only job step action names,
+ * `with` registry values and `run` commands are read: environment variables,
+ * secrets, expressions and any other configuration stay out of the import.
+ */
+async function workflowNodes(root: unknown): Promise<Detected> {
+  const { isMap, isScalar, isSeq } = await import('yaml')
+  if (!isMap(root)) throw new InfrastructureImportError('format')
+  const jobs = root.get('jobs', true)
+  if (!isMap(jobs)) throw new InfrastructureImportError('format')
+  const nodes: NodeSpec[] = []
+  const names = new Set<string>()
+  const add = (spec: NodeSpec) => {
+    if (names.has(spec.name)) return
+    names.add(spec.name)
+    nodes.push(spec)
+    if (nodes.length > infrastructureNodeLimit) throw new InfrastructureImportError('node-limit')
+  }
+  for (const { value: job } of jobs.items) {
+    if (!isMap(job)) continue
+    const steps = job.get('steps', true)
+    if (!isSeq(steps)) continue
+    for (const step of steps.items) {
+      if (!isMap(step)) continue
+      const inputs = step.get('with', true)
+      const host = isMap(inputs) && typeof inputs.get('host') === 'string' ? sshHostName(String(inputs.get('host'))) : undefined
+      const uses = step.get('uses')
+      if (typeof uses === 'string') for (const spec of actionTargets(uses, host)) add(spec)
+      if (isMap(inputs)) {
+        for (const { value } of inputs.items) {
+          // Values stay as YAML nodes here, so registry domains are read from scalars only.
+          if (isScalar(value)) for (const spec of registryTargets(String(value.value))) add(spec)
+        }
+      }
+      const run = step.get('run')
+      if (typeof run === 'string') for (const spec of commandTargets(run)) add(spec)
+    }
+  }
+  if (!nodes.length) throw new InfrastructureImportError('empty')
+  return { stack: 'GitHub Actions', nodes }
+}
+
+/** Read action names, registry domains and commands only; tokens, environment and secrets are never copied. */
+export async function parseGitHubWorkflow(text: string): Promise<Detected> {
+  return workflowNodes(await yamlRoot(text))
+}
+
+/** Route YAML by its top-level shape: `jobs` is a GitHub Actions workflow, `services` is Compose. */
+async function parseYamlInfrastructure(text: string): Promise<Detected> {
+  const { isMap } = await import('yaml')
+  const root = await yamlRoot(text)
+  const workflow = isMap(root) && isMap(root.get('jobs', true)) && !isMap(root.get('services', true))
+  return workflow ? workflowNodes(root) : { stack: 'Docker Compose', nodes: await composeNodes(root) }
 }
 
 /** Name of a Docker official image without its tag, or the full repository path of any other image. */
@@ -605,7 +743,7 @@ export async function parsePastedInfrastructure(text: string, includeDev = false
   if (/^\[+[\w.-]+\]+\s*(?:#|$)/.test(first)) return parsePyprojectToml(text, includeDev)
   if (/^(?:export\s+)?[\w]+\s*=/.test(first)) return parseEnvExample(text)
   if (/^(?:FROM|ARG)\s+[^:\s]/i.test(first)) return parseDockerfile(text)
-  return { stack: 'Docker Compose', nodes: await parseCompose(text) }
+  return parseYamlInfrastructure(text)
 }
 
 export async function readInfrastructureFile(file: File, includeDev = false) {
@@ -616,7 +754,7 @@ export async function readInfrastructureFile(file: File, includeDev = false) {
   }
   if (/^(?:dockerfile|containerfile)(?:\..+)?$|\.dockerfile$/.test(filename)) return { ...parseDockerfile(await file.text()), projectName: undefined }
   if (/\.ya?ml$/.test(filename)) {
-    return { stack: 'Docker Compose', nodes: await parseCompose(await file.text()), projectName: undefined } as const
+    return { ...await parseYamlInfrastructure(await file.text()), projectName: undefined }
   }
   if (filename.endsWith('.prisma')) return { ...parsePrismaSchema(await file.text()), projectName: undefined }
   if (/\.[cm]?[jt]s$/.test(filename)) return { ...parseDrizzleSchema(await file.text()), projectName: undefined }

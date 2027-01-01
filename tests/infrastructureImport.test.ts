@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parsePyprojectToml, parseSqlAlchemyModels, parseSqlSchema, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
+import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parseGitHubWorkflow, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parsePyprojectToml, parseSqlAlchemyModels, parseSqlSchema, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
 import { exportSchema } from '../src/model'
 
 const redact = 'SHOULD_NOT_APPEAR'
@@ -596,4 +596,93 @@ test('Python runtime tags accept common drivers without retaining direct URLs or
   const result = parsePyprojectToml('[project]\ndependencies = ["psycopg2-binary>=2", "djangorestframework @ https://example.org/private"]')
   assert.deepEqual(result.nodes[0].runtimeTags, ['psycopg2-binary', 'djangorestframework'])
   assert.equal(JSON.stringify(result).includes('private'), false)
+})
+
+const workflow = `name: Deploy
+on:
+  push:
+    branches: [main]
+env:
+  VERCEL_TOKEN: ${redact}
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: amondnet/vercel-action@v25
+        with:
+          vercel-token: \${{ secrets.${redact} }}
+      - uses: nwtgck/actions-netlify@v3
+      - run: npx netlify deploy --prod --auth-token ${redact}
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - run: flyctl deploy --remote-only --access-token ${redact}
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-secret-access-key: \${{ secrets.${redact} }}
+      - uses: docker/build-push-action@v6
+        with:
+          tags: ghcr.io/acme/api:latest
+          push: true
+      - run: docker push acme/api:1.2.3
+      - uses: appleboy/ssh-action@v1
+        with:
+          host: deploy.example.com
+          key: \${{ secrets.${redact} }}
+      - run: ssh deploy@prod.example.com 'cd app && ./restart.sh'
+      - uses: some/unknown-action@v1
+`
+
+test('GitHub Actions workflows map deploy targets without copying tokens or environment values', async () => {
+  const detected = await parseGitHubWorkflow(workflow)
+  assert.equal(detected.stack, 'GitHub Actions')
+  assert.deepEqual(detected.nodes.map((node) => node.name), [
+    'Vercel', 'Netlify', 'Fly.io', 'AWS', 'Docker Hub', 'GHCR', 'SSH deploy.example.com', 'SSH prod.example.com',
+  ])
+  assert.ok(detected.nodes.every((node) => node.kind === 'service' && node.serviceType === 'API'))
+  assert.equal(JSON.stringify(detected).includes(redact), false)
+  const resources = makeInfrastructureResources(detected.nodes, 'Sample', detected.stack, 'Prod')
+  assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
+  assert.equal(JSON.stringify(resources).includes(redact), false)
+})
+
+test('workflow targets deduplicate and secret-managed hosts stay unnamed', async () => {
+  const detected = await parseGitHubWorkflow(`jobs:
+  deploy:
+    steps:
+      - run: vercel deploy --token=\${{ secrets.${redact} }}
+      - uses: vercel/action@v1
+      - uses: appleboy/ssh-action@v1
+        with:
+          host: \${{ secrets.SSH_HOST }}
+      - uses: mailto/other-ssh-action@v1
+        with:
+          host: 'not a host!'
+      - run: scp ./dist deploy@edge.example.com:/srv
+`)
+  assert.deepEqual(detected.nodes.map((node) => node.name), ['Vercel', 'SSH host', 'SSH edge.example.com'])
+  assert.equal(JSON.stringify(detected).includes(redact), false)
+  assert.equal(JSON.stringify(detected).includes('SSH_HOST'), false)
+})
+
+test('workflow import reads only GitHub Actions shapes and reports safe error categories', async () => {
+  await assert.rejects(() => parseGitHubWorkflow('jobs: {deploy: {steps: [{uses: actions/checkout@v4}]}}'), { code: 'empty' })
+  await assert.rejects(() => parseGitHubWorkflow('services: {web: {image: node}}'), { code: 'format' })
+  await assert.rejects(() => parseGitHubWorkflow('jobs: ['), { code: 'syntax' })
+  await assert.rejects(() => parseGitHubWorkflow('#'.repeat(infrastructureFileLimit + 1)), { code: 'file-size' })
+  const many = Array.from({ length: 101 }, (_, index) => `      - run: ssh deploy@host${index}.example.com`).join('\n')
+  await assert.rejects(() => parseGitHubWorkflow(`jobs:\n  deploy:\n    steps:\n${many}`), { code: 'node-limit' })
+})
+
+test('YAML imports route workflows by name and shape, and keep Compose routing unchanged', async () => {
+  const file = (name: string, text: string) => new File([text], name)
+  const fromFile = await readInfrastructureFile(file('deploy.yml', workflow))
+  assert.equal(fromFile.stack, 'GitHub Actions')
+  assert.equal(fromFile.projectName, undefined)
+  assert.deepEqual(fromFile.nodes.map((node) => node.name).slice(0, 3), ['Vercel', 'Netlify', 'Fly.io'])
+  assert.equal((await readInfrastructureFile(file('compose.yaml', 'services: {web: {image: node}}'))).stack, 'Docker Compose')
+  assert.deepEqual(await parsePastedInfrastructure(workflow), await parseGitHubWorkflow(workflow))
+  assert.equal((await parsePastedInfrastructure('services: {web: {image: node}}')).stack, 'Docker Compose')
 })
