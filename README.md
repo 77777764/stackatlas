@@ -72,6 +72,15 @@ PORT=4300 npx stackatlas --export-json > stackatlas-doctor.json
 
 The CLI cannot read your browser IndexedDB, so `--export-json` does not contain the workspace backup. Export the backup from the browser UI with **Export JSON**, keep reusing the same host and port, and save the JSON diagnostics next to the backup file when you script a backup. `--export-json` and `--print-path` cannot be used together.
 
+Use `--validate <path>` to check a workspace JSON file you commit in your repository, without starting the server and without reading your browser storage. It verifies the required fields of every resource, duplicate node IDs, dangling links and edge labels, and cost values. It exits `0` when the file is valid and a non-zero code when it is not, printing each problem on its own line. The check runs offline and needs no extra dependencies, so it fits a CI step:
+
+```sh
+npx stackatlas --validate stackatlas.json
+npx stackatlas --validate ./workspace/stackatlas.json && echo "workspace is valid"
+```
+
+The file must be an unencrypted version 1 export produced by **Export JSON**; decrypt encrypted backups in the browser first. `--validate` cannot be used together with `--print-path` or `--export-json`.
+
 </details>
 
 ## Pick up a project
@@ -196,6 +205,8 @@ Run the same validator locally.
 ```sh
 node bin/action.js --warn-days 30 stackatlas-workspace.json
 ```
+
+For a schema-only check of a committed workspace file, without renewal warnings or a Step Summary, add a step that runs `npx stackatlas --validate stackatlas-workspace.json`.
 
 ## Development
 

@@ -3,8 +3,9 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { readFile, realpath } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -133,6 +134,7 @@ test('help documents doctor, --no-open, --port, --host, and the PORT environment
   assert.match(stdout, /--no-open/)
   assert.match(stdout, /--export-json/)
   assert.match(stdout, /--print-path/)
+  assert.match(stdout, /--validate <path>/)
   assert.match(stdout, /PORT environment variable/)
 })
 
@@ -215,6 +217,106 @@ test('--export-json and --print-path conflict and still validate --port, --host,
   const unknown = await runCli(['bogus', '--print-path'])
   assert.equal(unknown.code, 1)
   assert.match(unknown.stderr, /Unknown command "bogus"/)
+})
+
+const validWorkspace = () => ({
+  format: 'stackatlas',
+  version: 1,
+  exportedAt: '2024-05-01T10:00:00.000Z',
+  currency: 'USD',
+  resources: [
+    {
+      id: 'proj',
+      kind: 'project',
+      name: 'API',
+      notes: '',
+      status: 'Synced',
+      stack: 'Next.js',
+      repository: 'https://github.com/example/api',
+      nextSteps: '',
+      databaseIds: ['db'],
+      subscriptionIds: ['sub'],
+    },
+    { id: 'db', kind: 'database', name: 'Postgres', notes: '', engine: 'PostgreSQL', environment: 'Prod', status: 'Healthy', subscriptionIds: [] },
+    { id: 'sub', kind: 'subscription', name: 'Hosting', notes: '', provider: 'Vercel', cycle: 'Monthly', amount: 20, billsOn: '2024-06-01' },
+    { id: 'dom', kind: 'domain', name: 'example.com', notes: '', expiresOn: '2025-01-01', autoRenew: true, annualCost: 12.5, projectId: 'proj' },
+  ],
+})
+
+async function withWorkspaceFile(content, run) {
+  const directory = await mkdtemp(join(tmpdir(), 'stackatlas-validate-'))
+  const file = join(directory, 'stackatlas.json')
+  await writeFile(file, typeof content === 'string' ? content : JSON.stringify(content, null, 2))
+  try {
+    return await run(file)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+test('--validate accepts a committed workspace export and exits 0', async () => {
+  await withWorkspaceFile(validWorkspace(), async (file) => {
+    const { code, stdout, stderr } = await runCli(['--validate', file])
+    assert.equal(code, 0, stderr)
+    assert.equal(stderr, '')
+    assert.match(stdout, /is valid \(4 resources\)\./)
+  })
+})
+
+test('--validate reports duplicate IDs, dangling links, and invalid costs line by line', async () => {
+  const workspace = validWorkspace()
+  workspace.resources[1].subscriptionIds = ['ghost']
+  workspace.resources[2].amount = 'twenty'
+  workspace.resources[3].annualCost = -5
+  workspace.resources.push({ ...workspace.resources[1] })
+
+  await withWorkspaceFile(workspace, async (file) => {
+    const { code, stderr } = await runCli(['--validate', file])
+    assert.equal(code, 1)
+    const lines = stderr.trim().split('\n')
+    assert.match(lines[0], new RegExp(`Workspace file "${file.replaceAll('\\', '\\\\')}" is invalid:`))
+    assert.ok(lines.includes('  - resources[4].id "db" is duplicated.'), stderr)
+    assert.ok(lines.includes('  - resources[1].subscriptionIds has a dangling link to missing resource "ghost".'), stderr)
+    assert.ok(lines.includes('  - resources[2].amount is invalid.'), stderr)
+    assert.ok(lines.includes('  - resources[3].annualCost is invalid.'), stderr)
+  })
+})
+
+test('--validate reports missing fields, malformed JSON, and unreadable paths', async () => {
+  const missingFields = validWorkspace()
+  delete missingFields.resources[1].engine
+  missingFields.resources[3].expiresOn = '2025-13-45'
+
+  await withWorkspaceFile(missingFields, async (file) => {
+    const { code, stderr } = await runCli(['--validate', file])
+    assert.equal(code, 1)
+    assert.match(stderr, /resources\[1\]\.engine is missing\./)
+    assert.match(stderr, /resources\[3\]\.expiresOn is invalid\./)
+  })
+
+  await withWorkspaceFile('{ not json', async (file) => {
+    const { code, stderr } = await runCli(['--validate', file])
+    assert.equal(code, 1)
+    assert.match(stderr, new RegExp(`Workspace file "${file.replaceAll('\\', '\\\\')}" is not valid JSON\\.`))
+  })
+
+  const absent = await runCli(['--validate', join(tmpdir(), 'stackatlas-missing-workspace.json')])
+  assert.equal(absent.code, 1)
+  assert.match(absent.stderr, /does not exist\./)
+
+  const noPath = await runCli(['--validate'])
+  assert.equal(noPath.code, 1)
+  assert.match(noPath.stderr, /--validate/)
+})
+
+test('--validate cannot be combined with --print-path or --export-json', async () => {
+  await withWorkspaceFile(validWorkspace(), async (file) => {
+    for (const args of [['--validate', file, '--print-path'], ['--validate', file, '--export-json']]) {
+      const { code, stderr } = await runCli(args)
+      assert.equal(code, 1)
+      assert.match(stderr, /--validate cannot be used with --print-path or --export-json\./)
+    }
+  })
 })
 
 test('the server honours PORT and --host when the build is present', { skip: !existsSync(distIndex) }, async () => {
