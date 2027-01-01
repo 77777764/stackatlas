@@ -10,6 +10,7 @@ import { demoText } from './demo'
 import { downloadBlob } from './files'
 import { makeTopologyHtml } from './topologyHtml'
 import { formatReadmeSnippet } from './handoff'
+import { adrFileName, adrTitle, formatAdr } from './adr'
 import { canExportPng, defaultExportPadding, makeTopologyMermaid, makeTopologyPng, makeTopologySvg, maxExportPadding, placeEdgeBadge, topologyConnectionPath, type DiagramRect, type MermaidDirection, type PngScale } from './topologyExport'
 import { SNAP_GRID_SIZE, autoLayout, mergePositions, snapPosition, withPositions, type LayoutDirection, type Position as LayoutPosition, type PositionMap } from './layout'
 import { dependencyFocus } from './dependencyFocus'
@@ -443,6 +444,28 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
       setExportError('The browser could not copy the topology diagram.')
     }
   }
+  async function copyAdr() {
+    setExportError(null)
+    setExportNotice(null)
+    const adr = formatAdr(selectedNodes.map(({ data }) => data.resource), { today, t, money })
+    if (!adr) return
+    try {
+      await navigator.clipboard.writeText(adr)
+      if (exportMenu.current) exportMenu.current.open = false
+      setExportNotice('ADR draft copied to clipboard.')
+    } catch {
+      setExportError('The browser could not copy the ADR draft.')
+    }
+  }
+  function downloadAdr() {
+    setExportError(null)
+    setExportNotice(null)
+    const scope = selectedNodes.map(({ data }) => data.resource)
+    const adr = formatAdr(scope, { today, t, money })
+    if (!adr) return
+    if (exportMenu.current) exportMenu.current.open = false
+    downloadBlob(new Blob([adr], { type: 'text/markdown;charset=utf-8' }), adrFileName(adrTitle(scope, t)))
+  }
   async function exportDiagram(format: 'svg' | 'png' | 'html') {
     setExportError(null)
     setExportNotice(null)
@@ -512,6 +535,11 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
                 <button type="button" className="button export-wide" onClick={() => void copyDiagram('mermaid')}>{t('Copy Mermaid')}</button>
                 <button type="button" className="button export-wide" onClick={() => void copyDiagram('readme')}>{t('Copy README snippet')}</button>
               </div>
+              <div className="export-buttons">
+                <button type="button" className="button export-wide" onClick={() => void copyAdr()}>{t('Copy ADR draft')}</button>
+                <button type="button" className="button export-wide" onClick={downloadAdr}>{t('Download ADR (.md)')}</button>
+              </div>
+              <small>{t('Architecture decision record for the nodes in scope, ready for docs/adr/.')}</small>
             </div>
           </details>}
           <div className="segmented" aria-label={t('Topology view')}>

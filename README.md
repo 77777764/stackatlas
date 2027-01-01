@@ -131,6 +131,8 @@ In **Topology Canvas**, open **Export** and choose **Export SVG** for a vector i
 
 Choose **Export HTML snapshot** to download a read-only file that opens directly in a browser, even offline. Clear **Fit view** to scroll the full-size diagram, or expand a project's links in the table. Review the resource names, diagram labels, monthly and annual costs before sharing. The file contains no workspace backup, notes, activity history or repository and endpoint URL fields.
 
+Choose **Copy ADR draft** or **Download ADR (.md)** to turn the nodes in the canvas into an Architecture Decision Record draft for `docs/adr/`. It opens with Status and Date, then Context, Current Components, External Dependencies, Monthly Cost Summary, Open Risks, and empty Decision and Consequences sections to fill in. The draft is generated in the browser from the data you already saved; no account, key, network request or AI service is involved. It names resources, providers, costs, repositories and endpoints, so review it before you commit it.
+
 With notification permission, StackAtlas sends a daily reminder while open for SSL expirations within 30 days and other renewals within 7 days. Use **Pause reminders** or **Resume reminders** under **Browser reminders**. The choice is saved in this browser without changing site permissions or calendar exports.
 
 In **Domains & Subscriptions**, choose USD, BRL, EUR, or GBP under **Workspace currency**. Use that currency for all domain and subscription amounts. Changing it keeps the stored numbers and updates how costs and totals are displayed.
