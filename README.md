@@ -125,7 +125,7 @@ Open a domain to record its **Registrar**, **Nameservers** (one per line or comm
 
 SSL certificates appear in **Upcoming renewals** starting 30 days before expiry. **Domains & Subscriptions** lists the certificate and registration dates separately, including overdue dates. Each domain still counts once toward recurring costs. **Export all renewals (.ics)** includes all domain, SSL, and subscription dates from today onward, even when the list is filtered.
 
-In the graph view, toggle **Minimap** next to **Fit view** to see all resources and the current viewport. Click a point on the map to center it or drag to pan without changing the zoom level.
+In the graph view, toggle **Minimap** next to **Fit to screen** to see all resources and the current viewport. Click a point on the map to center it or drag to pan without changing the zoom level. **Center selected** zooms to the selected node, and **Lock canvas** (press **L**) switches the canvas to read-only presentation mode so nodes cannot be dragged or rearranged while panning and zooming stay available.
 
 In **Topology Canvas**, open **Export** and choose **Export SVG** for a vector image or **Export PNG** for a 2× or 3× raster image. Set the padding and optionally use a transparent background. Choose a Mermaid direction (`flowchart LR` or `graph TD`) and select **Copy Mermaid** to copy the whole graph as a fenced Mermaid diagram for a README; it includes resource names and links, grouped by kind. **Copy README snippet** copies that diagram with a table of the resources; GitHub draws it in the reader’s light or dark mode. It leaves out costs, dates, URLs, notes, and custom connection labels. Check the names before you publish it. Under **Image theme**, choose light or dark for SVG and PNG, or keep the current theme. Exports include the whole graph, regardless of pan or zoom. Export runs offline and includes node labels, visible summaries, and links, not private notes. Very large graphs can still be exported as SVG. In a source resource’s editor, use **Connection labels** to name its outgoing links (for example, HTTP, gRPC, TCP, or SQL). Labels are optional and included in the canvas and all three diagram export formats; check them for private details before sharing.
 
@@ -154,7 +154,7 @@ Use **Copy handoff note** on an Execution Queue card to copy its status, next st
 
 In a saved project’s **Linked stack** inspector, copy a fenced Mermaid flowchart for a README or a plain-text ASCII tree. Both exports include only the project name and its linked domains, services, and databases. Check those names before sharing the result.
 
-Press **N** to add a project, **/** to search, **1–4** to switch views, and **?** for the shortcut guide. Single-key shortcuts pause while typing or in a dialog. Use the **Shortcuts** toolbar button to turn them off; **Cmd/Ctrl+K** still opens search.
+Press **N** to add a project, **/** to search, **1–4** to switch views, **L** to lock the canvas, and **?** for the shortcut guide. Single-key shortcuts pause while typing or in a dialog. Use the **Shortcuts** toolbar button to turn them off; **Cmd/Ctrl+K** still opens search.
 
 ## Local data and backups
 

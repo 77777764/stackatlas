@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Background, BackgroundVariant, BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type Edge, type EdgeProps, type EdgeTypes, type Node, type NodeChange, type NodeProps } from '@xyflow/react'
-import { ArrowDown, ArrowRight, ArrowUpRight, ChevronDown, Copy, Crosshair, Download, GitFork, Layers3, List, Magnet, Map as MapIcon, Maximize, Minus, Network, Plus, Redo2, Search, Undo2, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUpRight, ChevronDown, Copy, Crosshair, Download, GitFork, Layers3, List, Lock, LockOpen, Magnet, Map as MapIcon, Maximize, Minus, Network, Plus, Redo2, Search, Undo2, X } from 'lucide-react'
 import { edgeLabel, getStatus, kindLabels, nodeStatusLabels, resourceKinds, type Project, type Resource, type ResourceKind, type Status } from './model'
 import { Badge, EmptyState, KindIcon, kindIcons } from './ui'
 import { EndpointHealth } from './EndpointHealth'
@@ -195,8 +195,11 @@ function GraphMinimap() {
   )
 }
 
-function GraphControls({ focus, showMinimap, toggleMinimap, badges }: {
+function GraphControls({ focus, selectedId, locked, toggleLock, showMinimap, toggleMinimap, badges }: {
   focus: { id: string } | null
+  selectedId?: string
+  locked: boolean
+  toggleLock: () => void
   showMinimap: boolean
   toggleMinimap: () => void
   badges: DiagramRect[]
@@ -209,6 +212,14 @@ function GraphControls({ focus, showMinimap, toggleMinimap, badges }: {
     return Array.from(state.nodeLookup.values()).every((node) => Boolean(node.measured.width))
   })
   const fitted = useRef(false)
+  const centerSelected = useCallback(() => {
+    if (!selectedId) return
+    const node = getInternalNode(selectedId)
+    if (!node?.measured.width || !node.measured.height) return
+    const { x, y } = node.internals.positionAbsolute
+    const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 280
+    void setCenter(x + node.measured.width / 2, y + node.measured.height / 2, { zoom: 1.15, duration })
+  }, [getInternalNode, selectedId, setCenter])
   const fitGraph = useCallback((initial: boolean) => {
     const padding = initial ? 0.115 : 0.12
     const duration = initial ? 0 : 200
@@ -240,13 +251,15 @@ function GraphControls({ focus, showMinimap, toggleMinimap, badges }: {
     <div className="graph-controls" aria-label={t('Graph controls')}>
       <button type="button" title={t('Zoom in')} aria-label={t('Zoom in')} onClick={() => void zoomIn({ duration: 160 })}><Plus size={17} /></button>
       <button type="button" title={t('Zoom out')} aria-label={t('Zoom out')} onClick={() => void zoomOut({ duration: 160 })}><Minus size={17} /></button>
-      <button type="button" title={t('Fit view')} aria-label={t('Fit view')} onClick={() => void fitGraph(false)}><Maximize size={15} /></button>
+      <button type="button" title={t('Fit to screen')} aria-label={t('Fit to screen')} onClick={() => void fitGraph(false)}><Maximize size={15} /></button>
+      <button type="button" title={selectedId ? t('Center selected') : t('Select a node to center')} aria-label={t('Center selected')} disabled={!selectedId} onClick={centerSelected}><Crosshair size={15} /></button>
+      <button type="button" title={`${t(locked ? 'Unlock canvas' : 'Lock canvas')} (L)`} aria-label={t(locked ? 'Unlock canvas' : 'Lock canvas')} aria-pressed={locked} aria-keyshortcuts="L" onClick={toggleLock}>{locked ? <Lock size={15} /> : <LockOpen size={15} />}</button>
       <button type="button" title={t('Minimap')} aria-label={t('Minimap')} aria-pressed={showMinimap} onClick={toggleMinimap}><MapIcon size={15} /></button>
     </div>
   )
 }
 
-export function Topology({ resources, today, mode, setMode, inspect, create, duplicateProject, duplicateResource, duplicateDisabled, focus, selectedId, positions, updatePositions, dragging, beginDrag, finishDrag, canUndo, canRedo, undo, redo, loadStarterTemplate }: {
+export function Topology({ resources, today, mode, setMode, inspect, create, duplicateProject, duplicateResource, duplicateDisabled, focus, selectedId, locked, toggleLock, positions, updatePositions, dragging, beginDrag, finishDrag, canUndo, canRedo, undo, redo, loadStarterTemplate }: {
   resources: Resource[]
   today: string
   mode: GraphMode
@@ -258,6 +271,8 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
   duplicateDisabled: boolean
   focus: { id: string } | null
   selectedId?: string
+  locked: boolean
+  toggleLock: () => void
   positions: PositionMap
   updatePositions: (update: (previous: PositionMap) => PositionMap, remember?: boolean) => void
   dragging: boolean
@@ -334,7 +349,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
     return () => document.removeEventListener('pointerdown', closeOutside)
   }, [])
   const selectedNodes = useMemo(() => {
-    const duplicate = { run: duplicateProject, disabled: duplicateDisabled }
+    const duplicate = { run: duplicateProject, disabled: duplicateDisabled || locked }
     return withPositions(nodes, positions).map((node) => {
       const dimmedByFocus = Boolean(activeFocus && !activeFocus.nodes.has(node.id))
       const dimmedByFilter = Boolean(activeFilter && !activeFilter.matchedIds.has(node.id))
@@ -347,7 +362,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
         data: node.data.resource.kind === 'project' ? { ...node.data, duplicate } : node.data,
       }
     })
-  }, [nodes, positions, measurements, duplicateProject, duplicateDisabled, activeFocus, activeFilter, anchor, dependencyMode, t])
+  }, [nodes, positions, measurements, duplicateProject, duplicateDisabled, locked, activeFocus, activeFilter, anchor, dependencyMode, t])
 
   function clearFilters() {
     setFilterQuery('')
@@ -356,7 +371,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
 
   function selectNode(resource: Resource) {
     setDependencyAnchor(resource.id)
-    if (!dependencyMode) inspect(resource)
+    if (!dependencyMode && !locked) inspect(resource)
   }
 
   function clearDependencyFocus() {
@@ -397,6 +412,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
       setMeasurements((previous) => new Map(nodes.map(({ id, data }) => [data, sizes.get(id) ?? previous.get(data)])))
     }
 
+    if (locked) return
     const next = new Map<string, LayoutPosition>()
     for (const change of changes) {
       if (change.type !== 'position' || !change.position) continue
@@ -417,7 +433,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
       }
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && !event.repeat && event.key.toLowerCase() === 'd') {
         if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]')) return
-        if (dragging || duplicateDisabled || !duplicateResource || !anchor) return
+        if (dragging || duplicateDisabled || locked || !duplicateResource || !anchor) return
         const targetNode = selectedNodes.find((node) => node.id === anchor)
         if (!targetNode) return
         event.preventDefault()
@@ -429,7 +445,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [mode, dependencyMode, dragging, duplicateDisabled, duplicateResource, anchor, selectedNodes])
+  }, [mode, dependencyMode, dragging, duplicateDisabled, locked, duplicateResource, anchor, selectedNodes])
   async function copyDiagram(format: 'mermaid' | 'readme') {
     setExportError(null)
     setExportNotice(null)
@@ -481,8 +497,8 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
         <div className="topology-actions">
           {nodes.length > 0 && mode === 'graph' && <>
             <div className="segmented" aria-label={t('Auto-layout')}>
-              <button type="button" title={t('Auto-layout (top-to-bottom)')} aria-label={t('Auto-layout (top-to-bottom)')} disabled={duplicateDisabled || dragging} onClick={() => applyAutoLayout('TB')}><ArrowDown size={14} />TB</button>
-              <button type="button" title={t('Auto-layout (left-to-right)')} aria-label={t('Auto-layout (left-to-right)')} disabled={duplicateDisabled || dragging} onClick={() => applyAutoLayout('LR')}><ArrowRight size={14} />LR</button>
+              <button type="button" title={t('Auto-layout (top-to-bottom)')} aria-label={t('Auto-layout (top-to-bottom)')} disabled={duplicateDisabled || dragging || locked} onClick={() => applyAutoLayout('TB')}><ArrowDown size={14} />TB</button>
+              <button type="button" title={t('Auto-layout (left-to-right)')} aria-label={t('Auto-layout (left-to-right)')} disabled={duplicateDisabled || dragging || locked} onClick={() => applyAutoLayout('LR')}><ArrowRight size={14} />LR</button>
             </div>
             <button type="button" className="button" aria-pressed={dependencyMode} onClick={() => setDependencyMode((enabled) => !enabled)}><Crosshair size={14} />{t('Focus dependencies')}</button>
             <button type="button" className="button" aria-pressed={snapToGridEnabled} title={t('Snap to Grid')} onClick={() => setSnapToGridEnabled((enabled) => !enabled)}><Magnet size={14} />{t('Snap to Grid')}</button>
@@ -597,8 +613,8 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
           <ReactFlowProvider key={graphKey}>
             <ReactFlow<ResourceNode> nodes={selectedNodes} edges={positionedEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
               onNodesChange={handleNodesChange}
-              onNodeDragStart={beginDrag}
-              onNodeDragStop={finishDrag}
+              onNodeDragStart={locked ? undefined : beginDrag}
+              onNodeDragStop={locked ? undefined : finishDrag}
               onNodeClick={(_, node) => selectNode(node.data.resource)}
               onPaneClick={clearDependencyFocus}
               onKeyDown={(event) => {
@@ -608,7 +624,7 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
                 if (selected) { event.preventDefault(); selectNode(selected.data.resource) }
               }}
               minZoom={0.1} maxZoom={2}
-              nodesDraggable={!duplicateDisabled} nodesConnectable={false} edgesFocusable={false}
+              nodesDraggable={!duplicateDisabled && !locked} nodesConnectable={false} edgesFocusable={false}
               snapToGrid={snapToGridEnabled} snapGrid={[SNAP_GRID_SIZE, SNAP_GRID_SIZE]}
               panOnDrag zoomOnDoubleClick={false} colorMode={theme === 'light' ? 'light' : 'dark'}
               ariaLabelConfig={{
@@ -617,11 +633,11 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
                 'edge.a11yDescription.default': t('Press Enter or Space to select a connection. Press Escape to clear the selection.'),
               }} proOptions={{ hideAttribution: true }}>
               <Background variant={BackgroundVariant.Dots} color="var(--grid-dot)" gap={19} size={1} />
-              <GraphControls focus={focus} badges={badges} showMinimap={showMinimap} toggleMinimap={() => setShowMinimap((shown) => !shown)} />
+              <GraphControls focus={focus} selectedId={anchor ?? selectedId} locked={locked} toggleLock={toggleLock} badges={badges} showMinimap={showMinimap} toggleMinimap={() => setShowMinimap((shown) => !shown)} />
               {showMinimap && <GraphMinimap />}
             </ReactFlow>
           </ReactFlowProvider>
-          <div className="canvas-hint mono" role="status"><Crosshair size={12} /> {t(dependencyMode ? activeFocus ? 'Dependencies focused · Esc to clear' : 'Select a resource to focus dependencies' : 'Drag to pan · Scroll to zoom')}</div>
+          <div className="canvas-hint mono" role="status">{locked ? <><Lock size={12} /> {t('Canvas locked · Press L to unlock')}</> : <><Crosshair size={12} /> {t(dependencyMode ? activeFocus ? 'Dependencies focused · Esc to clear' : 'Select a resource to focus dependencies' : 'Drag to pan · Scroll to zoom')}</>}</div>
         </div>
       )}
       {nodes.length > 0 && mode === 'list' && (

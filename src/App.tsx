@@ -110,6 +110,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
   const { t, theme, setTheme, language, setLanguage, currency, money } = usePreferences()
   const [view, setView] = useState(getView)
   const [graphMode, setGraphMode] = useState(getGraphMode)
+  const [canvasLocked, setCanvasLocked] = useState(false)
   const [positions, setPositions] = useState<PositionMap>(() => new Map())
   const positionsRef = useRef(positions)
   const dragStartRef = useRef<PositionMap | null>(null)
@@ -294,9 +295,11 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
     const handleShortcut = (event: KeyboardEvent) => {
       const key = workspaceShortcut(event, document.querySelector('dialog[open]') !== null, singleKeyShortcuts)
       if (!key) return
+      if (key === 'L' && view !== 'topology') return
       event.preventDefault()
       if (key === '/') setCommandPaletteOpen(true)
       else if (key === '?') setShowShortcuts(true)
+      else if (key === 'L') setCanvasLocked((locked) => !locked)
       else {
         setViewFocus(null)
         window.location.hash = key === 'N' ? 'projects' : viewShortcuts[key]
@@ -306,7 +309,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
     }
     window.addEventListener('keydown', handleShortcut)
     return () => window.removeEventListener('keydown', handleShortcut)
-  }, [canSearch, commandPaletteOpen, singleKeyShortcuts, today])
+  }, [canSearch, commandPaletteOpen, singleKeyShortcuts, today, view])
 
   useEffect(() => {
     const updateContext = () => { setNow(Date.now()); setPermission(notificationPermission()) }
@@ -815,6 +818,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
             <Topology {...screenProps} mode={canvasFocus ? 'graph' : graphMode} setMode={changeMode} create={create}
               duplicateProject={handleDuplicateProject} duplicateResource={handleDuplicateResource} duplicateDisabled={busy}
               focus={canvasFocus} selectedId={selection?.existing ? selection.resource.id : canvasFocus?.id}
+              locked={canvasLocked} toggleLock={() => setCanvasLocked((locked) => !locked)}
               positions={positions} updatePositions={updatePositions} dragging={dragging} beginDrag={beginDrag} finishDrag={finishDrag}
               canUndo={canSearch && !dragging && canvasJournal.past.length > 0} canRedo={canSearch && !dragging && canvasJournal.future.length > 0}
               undo={() => void restoreCanvasChange('undo')} redo={() => void restoreCanvasChange('redo')}

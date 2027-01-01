@@ -297,6 +297,7 @@ h1, h2, h3, p { margin: 0; }
 .graph-controls button:last-child { border-right: 0; }
 .graph-controls button:hover, .graph-controls button:focus-visible { background: var(--hover); color: var(--text); outline-offset: -2px; }
 .graph-controls button[aria-pressed="true"] { background: var(--accent-tint); color: var(--accent); }
+.graph-controls button:disabled { opacity: .4; }
 .graph-viewport .react-flow__minimap { margin: 10px 11px; overflow: hidden; border-radius: 6px; box-shadow: 0 0 0 1px var(--strong-border), 0 4px 11px var(--shadow); }
 .react-flow__minimap-svg { cursor: grab; touch-action: none; }
 .react-flow__minimap-svg:active { cursor: grabbing; }
