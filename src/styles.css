@@ -242,9 +242,19 @@ h1, h2, h3, p { margin: 0; }
 .segmented button[aria-pressed="true"] { background: var(--surface-raised); color: var(--text); border-color: var(--border); }
 .segmented button:hover { color: var(--text); }
 .button[aria-pressed="true"] { background: var(--accent-tint); border-color: var(--accent-border); color: var(--accent); }
+.topology-filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 10px; border-bottom: 1px solid var(--subtle-border); background: var(--surface); }
+.topology-search { position: relative; display: flex; align-items: center; flex: 1 1 200px; max-width: 340px; }
+.topology-search > svg { position: absolute; left: 9px; color: var(--muted); pointer-events: none; }
+.topology-search input { width: 100%; min-height: 29px; padding: 4px 28px 4px 28px; border: 1px solid var(--subtle-border); border-radius: 6px; background: var(--canvas); color: var(--text); font-size: 12px; }
+.topology-search input:focus { outline: none; border-color: var(--accent); }
+.topology-search-clear { position: absolute; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.topology-search-clear:hover { color: var(--text); background: var(--hover); }
+.topology-filter-meta { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 11px; color: var(--muted); }
 .graph-legend { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--subtle-border); background: var(--canvas); }
-.graph-legend > div { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 3px; min-height: 39px; border-right: 1px solid var(--subtle-border); color: var(--secondary); font-size: 11px; font-weight: 610; line-height: 1.2; }
-.graph-legend > div:last-child { border-right: 0; }
+.graph-legend > button { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 3px; min-height: 39px; border: 0; border-right: 1px solid var(--subtle-border); background: transparent; color: var(--secondary); font-size: 11px; font-weight: 610; line-height: 1.2; cursor: pointer; transition: opacity .12s ease, background-color .12s ease; }
+.graph-legend > button:last-child { border-right: 0; }
+.graph-legend > button:hover { background: var(--hover); color: var(--text); }
+.graph-legend > button[data-hidden="true"] { opacity: .4; text-decoration: line-through; }
 .graph-legend svg { color: var(--tone); flex-shrink: 0; }
 .legend-count { padding: 2px 5px; color: var(--tone); background: var(--tint); border: 1px solid var(--tone-border); border-radius: 4px; font-size: 9px; }
 .graph-viewport, .graph-empty { background: var(--canvas); min-height: 353px; position: relative; }
@@ -630,10 +640,10 @@ button.node-tag:hover { color: var(--accent); border-color: var(--accent-border)
   .compact-stat:nth-child(odd):last-child { grid-column: 1 / -1; }
   .compact-stat:nth-child(odd):last-child div { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; }
   .stats-grid, .renewal-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
-  .graph-legend > div { flex-wrap: wrap; gap: 4px; text-align: center; font-size: 9px; }
+  .graph-legend > button { flex-wrap: wrap; gap: 4px; text-align: center; font-size: 9px; }
   .graph-legend svg { width: 11px; height: 11px; }
   .overview-grid, .database-grid { grid-template-columns: 1fr; }
-  .graph-legend[data-view="list"] { display: none; }
+  .graph-legend[data-view="list"] { display: grid; }
   .topology-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .topology-list-column { border-bottom: 1px solid var(--subtle-border); }
   .mobile-category { display: block; padding: 5px 7px; color: var(--tone); font-size: 11px; font-weight: 620; }

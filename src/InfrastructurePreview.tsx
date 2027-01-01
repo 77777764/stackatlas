@@ -8,7 +8,7 @@ import { CloseButton, KindIcon, Modal } from './ui'
 const errorMessages: Record<InfrastructureErrorCode, Message> = {
   'file-size': 'Choose an infrastructure file under 1 MiB.',
   syntax: 'The infrastructure file could not be parsed.',
-  format: 'Choose a Terraform v4 state (.tfstate), Docker Compose YAML, Dockerfile, package.json, .env.example, SQL (.sql), Prisma, Drizzle or SQLAlchemy schema file.',
+  format: 'Choose a Terraform v4 state (.tfstate), Docker Compose YAML, Dockerfile, package.json, pyproject.toml, .env.example, SQL (.sql), Prisma, Drizzle or SQLAlchemy schema file.',
   empty: 'No supported resources were found.',
   'node-limit': 'Import at most 100 resources at a time.',
 }
@@ -17,7 +17,8 @@ export function infrastructureErrorMessage(error: unknown): Message {
   return error instanceof InfrastructureImportError ? errorMessages[error.code] : 'The infrastructure file could not be read.'
 }
 
-export function InfrastructurePaste({ close, preview }: {
+export function InfrastructurePaste({ close, preview, includeDev }: {
+  includeDev: boolean
   close: () => void
   preview: (result: Awaited<ReturnType<typeof parsePastedInfrastructure>>) => void
 }) {
@@ -31,13 +32,13 @@ export function InfrastructurePaste({ close, preview }: {
       <h2 id="paste-heading">{t('Paste configuration')}</h2>
       <CloseButton onClick={cancel} />
     </header>
-    <p>{t('Paste .env, package.json, Dockerfile or Docker Compose text. Only variable names are used from .env files.')}</p>
+    <p>{t('Paste .env, package.json, pyproject.toml, Dockerfile or Docker Compose text. Only variable names are used from .env files.')}</p>
     <form onSubmit={async (event) => {
       event.preventDefault()
       if (reading) return
       setReading(true)
       try {
-        preview(await parsePastedInfrastructure(event.currentTarget.configText.value))
+        preview(await parsePastedInfrastructure(event.currentTarget.configText.value, includeDev))
       } catch (cause) {
         setError(infrastructureErrorMessage(cause))
         setReading(false)
@@ -69,6 +70,7 @@ export function InfrastructurePreview({ preview, busy, close, add, projects, ini
   const [environment, setEnvironment] = useState<Service['environment']>('Local')
   const portsNote = (ports: string) => t('Ports: {ports}', { ports })
   const tablesNote = (tables: string) => t('Tables: {tables}', { tables })
+  const runtimeNote = (tags: string) => t('Runtime tags: {tags}', { tags })
   const cleanName = projectName.trim()
   const destinationExists = projects?.some((project) => project.id === destination)
   return <Modal close={close} labelledBy="infrastructure-preview-heading">
@@ -83,9 +85,9 @@ export function InfrastructurePreview({ preview, busy, close, add, projects, ini
       event.preventDefault()
       if (busy) return
       if (destination) {
-        if (destinationExists) add(makeInfrastructureMembers(preview.nodes, environment, portsNote, tablesNote), destination)
+        if (destinationExists) add(makeInfrastructureMembers(preview.nodes, environment, portsNote, tablesNote, runtimeNote), destination)
       } else if (cleanName && cleanName.length <= resourceNameLimit) {
-        add(makeInfrastructureResources(preview.nodes, cleanName, preview.stack, environment, portsNote, tablesNote))
+        add(makeInfrastructureResources(preview.nodes, cleanName, preview.stack, environment, portsNote, tablesNote, runtimeNote))
       }
     }}>
       <div className="field-grid">
@@ -99,7 +101,7 @@ export function InfrastructurePreview({ preview, busy, close, add, projects, ini
         </select></label>
       </div>
       <ul className="infrastructure-preview-list" aria-label={t('Resources to import')} tabIndex={0}>
-        {preview.nodes.map((node, index) => <li key={index}><KindIcon kind={node.kind} /> <span>{node.name}</span> <small>{t(kindLabels[node.kind].name)}{node.ports && ` · ${portsNote(node.ports.join(', '))}`}{node.tables && ` · ${tablesNote(node.tables.join(', '))}`}</small></li>)}
+        {preview.nodes.map((node, index) => <li key={index}><KindIcon kind={node.kind} /> <span>{node.name}</span> <small>{t(kindLabels[node.kind].name)}{node.ports && ` · ${portsNote(node.ports.join(', '))}`}{node.tables && ` · ${tablesNote(node.tables.join(', '))}`}{node.runtimeTags && ` · ${runtimeNote(node.runtimeTags.join(', '))}`}</small></li>)}
       </ul>
       <div className="confirm-actions">
         <button type="button" className="button" autoFocus disabled={busy} onClick={close}>{t('Cancel')}</button>

@@ -180,6 +180,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
   const [decryptPassphrase, setDecryptPassphrase] = useState('')
   const [decryptError, setDecryptError] = useState<Message | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const [includeDev, setIncludeDev] = useState(false)
   const [pasting, setPasting] = useState(false)
   const infrastructureInput = useRef<HTMLInputElement>(null)
   const [infrastructurePreview, setInfrastructurePreview] = useState<{ data: Awaited<ReturnType<typeof readInfrastructureFile>>; pasteProjectId?: string } | null>(null)
@@ -513,7 +514,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
 
     setBusy(true)
     try {
-      setInfrastructurePreview({ data: await readInfrastructureFile(file) })
+      setInfrastructurePreview({ data: await readInfrastructureFile(file, includeDev) })
     } catch (error) {
       setToast({ message: infrastructureErrorMessage(error), error: true })
     } finally {
@@ -781,6 +782,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
             <input ref={input} className="hidden" type="file" accept=".json,application/json" aria-label={t('Choose JSON backup')} onChange={(event) => void importFile(event)} />
             <button className="button" type="button" disabled={!ready || busy} onClick={() => infrastructureInput.current?.click()}><ArrowUpToLine size={15} />{t('Import infrastructure')}</button>
             <button className="button" type="button" disabled={!ready || busy} onClick={() => setPasting(true)} aria-keyshortcuts="Control+Shift+V Meta+Shift+V"><ClipboardPaste size={15} />{t('Paste configuration')}</button>
+            <label className="checkbox-row"><input type="checkbox" checked={includeDev} onChange={(event) => setIncludeDev(event.target.checked)} /> {t('Include manifest dev dependencies and scripts')}</label>
             <input ref={infrastructureInput} className="hidden" type="file" aria-label={t('Choose infrastructure file')} onChange={(event) => void importInfrastructure(event)} />
             <button className="button reset-button" type="button" disabled={!ready || busy} onClick={() => setConfirmation({ title: 'Reset the workspace?', detail: 'This clears all resources and reminder history in this browser. Export JSON first to keep a backup.', label: 'Reset workspace', replacement: { resources: [] }, message: 'Workspace reset', destructive: true })}><RotateCcw size={14} />{t('Reset')}</button>
           </div>
@@ -874,7 +876,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
       {canSearch && commandPaletteOpen && <Suspense fallback={null}>
         <CommandPalette resources={resources} onClose={() => setCommandPaletteOpen(false)} onSelectQueue={focusQueue} onSelectTopology={focusCanvas} onAction={runCommand} />
       </Suspense>}
-      {pasting && <InfrastructurePaste close={() => setPasting(false)} preview={(result) => {
+      {pasting && <InfrastructurePaste includeDev={includeDev} close={() => setPasting(false)} preview={(result) => {
         setPasting(false)
         setInfrastructurePreview({
           data: result,
