@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parsePyprojectToml, parseSqlAlchemyModels, parseSqlSchema, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
+import { infrastructureFileLimit, makeInfrastructureResources, parseCaddyfile, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parseNginxConfig, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parsePyprojectToml, parseSqlAlchemyModels, parseSqlSchema, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
 import { exportSchema } from '../src/model'
 
 const redact = 'SHOULD_NOT_APPEAR'
@@ -596,4 +596,107 @@ test('Python runtime tags accept common drivers without retaining direct URLs or
   const result = parsePyprojectToml('[project]\ndependencies = ["psycopg2-binary>=2", "djangorestframework @ https://example.org/private"]')
   assert.deepEqual(result.nodes[0].runtimeTags, ['psycopg2-binary', 'djangorestframework'])
   assert.equal(JSON.stringify(result).includes('private'), false)
+})
+
+const nginxSite = `# nginx.conf comment ${redact}
+upstream api_pool {
+  server 10.0.0.1:3000 weight=2;
+  server 10.0.0.2:3000;
+  keepalive 32;
+}
+server {
+  listen 80;
+  listen [::]:443 ssl;
+  server_name example.com www.example.com;
+  ssl_certificate /etc/letsencrypt/${redact}.pem;
+  location /api/ { proxy_pass http://api_pool; }
+  location / { proxy_pass http://127.0.0.1:8080/; }
+  location /static/ { root /var/www/${redact}; }
+}
+server {
+  server_name admin.example.com;
+  location / { proxy_pass http://$upstream; }
+}
+`
+
+const caddySite = `# Caddyfile comment ${redact}
+{
+  debug
+}
+
+(common) {
+  header_up X-Secret ${redact}
+}
+
+api.example.com, www.example.com {
+  reverse_proxy api:3000 10.0.0.2:3000
+}
+
+example.com {
+  handle_path /api/* {
+    reverse_proxy /api/* backend:8080
+  }
+  reverse_proxy {
+    to localhost:5000
+  }
+}
+
+:80 {
+  reverse_proxy sites:80
+}
+`
+
+test('Nginx import connects each server_name to its upstream and proxy_pass targets', () => {
+  const detected = parseNginxConfig(nginxSite)
+  assert.deepEqual(detected, {
+    stack: 'Nginx',
+    nodes: [
+      { kind: 'service', name: 'api_pool', serviceType: 'API', ports: ['3000'] },
+      { kind: 'service', name: 'example.com', serviceType: 'API', upstreams: ['api_pool', '127.0.0.1'], ports: ['80', '443'] },
+      { kind: 'service', name: 'www.example.com', serviceType: 'API', upstreams: ['api_pool', '127.0.0.1'], ports: ['80', '443'] },
+      { kind: 'service', name: '127.0.0.1', serviceType: 'API', ports: ['8080'] },
+    ],
+  })
+  const resources = makeInfrastructureResources(detected.nodes, 'Sample', detected.stack, 'Prod')
+  assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
+  assert.equal(resources[2].notes, 'Upstreams: api_pool, 127.0.0.1')
+  assert.ok(!JSON.stringify(resources).includes(redact))
+  assert.ok(!JSON.stringify(resources).includes('letsencrypt'))
+})
+
+test('Caddyfile import connects site addresses to reverse_proxy upstreams', () => {
+  const detected = parseCaddyfile(caddySite)
+  assert.deepEqual(detected, {
+    stack: 'Caddy',
+    nodes: [
+      { kind: 'service', name: 'api.example.com', serviceType: 'API', upstreams: ['api', '10.0.0.2'] },
+      { kind: 'service', name: 'www.example.com', serviceType: 'API', upstreams: ['api', '10.0.0.2'] },
+      { kind: 'service', name: 'api', serviceType: 'API', ports: ['3000'] },
+      { kind: 'service', name: '10.0.0.2', serviceType: 'API', ports: ['3000'] },
+      { kind: 'service', name: 'example.com', serviceType: 'API', upstreams: ['backend', 'localhost'] },
+      { kind: 'service', name: 'backend', serviceType: 'API', ports: ['8080'] },
+      { kind: 'service', name: 'localhost', serviceType: 'API', ports: ['5000'] },
+      { kind: 'service', name: 'Caddy', serviceType: 'API', upstreams: ['sites'] },
+      { kind: 'service', name: 'sites', serviceType: 'API', ports: ['80'] },
+    ],
+  })
+  assert.ok(!JSON.stringify(detected).includes(redact))
+})
+
+test('Proxy configurations are routed by pasted text and by file name', async () => {
+  assert.deepEqual(await parsePastedInfrastructure(nginxSite), parseNginxConfig(nginxSite))
+  assert.deepEqual(await parsePastedInfrastructure(caddySite), parseCaddyfile(caddySite))
+  assert.deepEqual(await readInfrastructureFile(new File([nginxSite], 'nginx.conf')), { ...parseNginxConfig(nginxSite), projectName: undefined })
+  assert.deepEqual(await readInfrastructureFile(new File([caddySite], 'Caddyfile.prod')), { ...parseCaddyfile(caddySite), projectName: undefined })
+  await assert.rejects(() => readInfrastructureFile(new File([nginxSite], 'site.conf')), { code: 'format' })
+})
+
+test('Proxy configs without routing, malformed and oversized inputs fail with safe categories', async () => {
+  assert.throws(() => parseNginxConfig('server { listen 80; server_name example.com; }'), { code: 'empty' })
+  assert.throws(() => parseCaddyfile('# nothing here'), { code: 'empty' })
+  assert.throws(() => parseNginxConfig('a'.repeat(infrastructureFileLimit + 1)), { code: 'file-size' })
+  assert.throws(() => parseCaddyfile('a'.repeat(infrastructureFileLimit + 1)), { code: 'file-size' })
+  const manySites = Array.from({ length: 120 }, (_, index) => `s${index}.example.com {\n  reverse_proxy api:3000\n}`).join('\n')
+  assert.throws(() => parseCaddyfile(manySites), { code: 'node-limit' })
+  assert.throws(() => parseNginxConfig(Array.from({ length: 120 }, (_, index) => `server { server_name s${index}.example.com; location / { proxy_pass http://api:3000; } }`).join('\n')), { code: 'node-limit' })
 })

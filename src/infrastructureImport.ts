@@ -6,7 +6,7 @@ const portLimit = 20
 // Table names are saved in the notes, so they have to fit in contextLimit.
 const tableTextLimit = 2000
 
-export type NodeSpec = { name: string; ports?: string[]; tables?: string[]; runtimeTags?: string[] } & (
+export type NodeSpec = { name: string; ports?: string[]; tables?: string[]; runtimeTags?: string[]; upstreams?: string[] } & (
   | { kind: 'service'; serviceType: Service['serviceType'] }
   | { kind: 'database'; engine: Database['engine'] }
 )
@@ -420,6 +420,174 @@ export function parseDockerfile(text: string): Detected {
   return { stack: labels.length ? stackLabel(labels) : 'Docker', nodes: [withPorts(node, last.ports)] }
 }
 
+/** One configuration statement: its words plus the statements of a `{ … }` block, when present. */
+type Directive = { words: string[]; block?: Directive[] }
+
+/** Split proxy configuration into statements. Comments never become directives and quotes are stripped. */
+function directives(text: string, newlineTerminated: boolean): Directive[] {
+  const tokens = /#[^\n]*|"(?:\\[^\n]|[^"\\\n])*"|'[^'\n]*'|`[^`]*`|\r?\n|[{};]|[^\s{};]+/g
+  const root: Directive[] = []
+  const stack = [root]
+  const push = (words: string[]) => { stack[stack.length - 1].push({ words }) }
+  let words: string[] = []
+  for (const [token] of text.matchAll(tokens)) {
+    if (token.startsWith('#')) continue
+    if (token === ';' || (newlineTerminated && /^\r?\n$/.test(token))) {
+      if (words.length) push(words)
+      words = []
+    } else if (token === '{') {
+      const directive: Directive = { words, block: [] }
+      stack[stack.length - 1].push(directive)
+      stack.push(directive.block!)
+      words = []
+    } else if (token === '}') {
+      if (words.length) push(words)
+      words = []
+      if (stack.length > 1) stack.pop()
+    } else if (/^\r?\n$/.test(token)) {
+      // Nginx ends statements with `;`, so its line breaks are whitespace only.
+      continue
+    } else {
+      words.push(/^["'`]/.test(token) ? token.slice(1, -1) : token)
+    }
+  }
+  if (words.length) push(words)
+  return root
+}
+
+/** Visit every statement, so routing wrapped in `http { server { … } }` or `handle { … }` is still found. */
+function eachDirective(list: readonly Directive[], visit: (directive: Directive) => void): void {
+  for (const directive of list) {
+    visit(directive)
+    if (directive.block) eachDirective(directive.block, visit)
+  }
+}
+
+/** Host of a proxy target or listen address, without scheme, credentials, port or path. */
+function proxyHost(value = ''): string | undefined {
+  const host = value.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^[^@/]*@/, '').split('/')[0]
+    .replace(/:\d{1,5}$/, '').replace(/^\[|\]$/g, '')
+  return host.startsWith('unix:') ? undefined : name(host, /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/)
+}
+
+/** Literal port of an address such as `8080`, `127.0.0.1:8080` or `https://api:8443/`. */
+function proxyPort(value = ''): string | undefined {
+  const port = /(?:^|:)(\d{1,5})$/.exec(value.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split('/')[0])
+  return port ? portLabel(port[1]) : undefined
+}
+
+type RouteEntry = { ports: Set<string>; upstreams: Set<string> }
+type Routes = Map<string, RouteEntry>
+
+function routeEntry(routes: Routes, label: string): RouteEntry {
+  const existing = routes.get(label)
+  if (existing) return existing
+  const created: RouteEntry = { ports: new Set(), upstreams: new Set() }
+  routes.set(label, created)
+  return created
+}
+
+/** Known official image names keep their database or service type; any other upstream stays an API service. */
+function proxyNode(label: string): NodeSpec {
+  const known = dataImages.get(label)
+  return known ? { ...known, name: label } : { kind: 'service', name: label, serviceType: 'API' }
+}
+
+/** Front nodes first, each listing only upstreams that were imported too. */
+function routedNodes(routes: Routes): NodeSpec[] {
+  const nodes: NodeSpec[] = []
+  for (const [label, { ports, upstreams }] of routes) {
+    const targets = [...upstreams].filter((target) => target !== label && routes.has(target)).slice(0, portLimit)
+    const node = proxyNode(label)
+    nodes.push(withPorts(targets.length ? { ...node, upstreams: targets } : node, [...ports]))
+    if (nodes.length > infrastructureNodeLimit) throw new InfrastructureImportError('node-limit')
+  }
+  if (!nodes.length) throw new InfrastructureImportError('empty')
+  return nodes
+}
+
+/**
+ * Read `upstream` blocks and `server`/`location` routing only. Every `server_name` becomes a front
+ * node whose upstreams are the parsed `proxy_pass` targets; certificates, headers and credentials
+ * are never copied.
+ */
+export function parseNginxConfig(text: string): Detected {
+  checkSize(text)
+  const tree = directives(text, false)
+  const routes: Routes = new Map()
+  // Upstream blocks are read first, because `proxy_pass` may reference them before they appear.
+  eachDirective(tree, (directive) => {
+    const label = directive.words[0] === 'upstream' && directive.block ? proxyHost(directive.words[1]) : undefined
+    if (!label) return
+    eachDirective(directive.block!, (server) => {
+      const port = server.words[0] === 'server' ? proxyPort(server.words[1]) : undefined
+      if (port) routeEntry(routes, label).ports.add(port)
+    })
+  })
+  eachDirective(tree, (directive) => {
+    if (directive.words[0] !== 'server' || !directive.block) return
+    const names: string[] = []
+    const ports: string[] = []
+    const targets: [string, string | undefined][] = []
+    eachDirective(directive.block, ({ words: [keyword, ...args] }) => {
+      if (keyword === 'server_name') names.push(...args.map((value) => proxyHost(value) ?? '').filter(Boolean))
+      if (keyword === 'listen') { const port = proxyPort(args[0]); if (port) ports.push(port) }
+      if (keyword === 'proxy_pass' && args[0]) { const target = proxyHost(args[0]); if (target) targets.push([target, proxyPort(args[0])]) }
+    })
+    if (!targets.length) return
+    for (const front of names.length ? new Set(names) : new Set(['Nginx'])) {
+      const entry = routeEntry(routes, front)
+      for (const port of ports) entry.ports.add(port)
+      for (const [target] of targets) if (target !== front) entry.upstreams.add(target)
+    }
+    for (const [target, port] of targets) if (port) routeEntry(routes, target).ports.add(port)
+  })
+  return { stack: 'Nginx', nodes: routedNodes(routes) }
+}
+
+/**
+ * Read site addresses and `reverse_proxy` upstreams only. Each site address becomes a front node
+ * connected to the parsed upstreams; matchers, headers and credentials are never copied.
+ */
+export function parseCaddyfile(text: string): Detected {
+  checkSize(text)
+  const routes: Routes = new Map()
+  for (const site of directives(text, true)) {
+    if (!site.block) continue
+    const addresses = site.words.flatMap((word) => word.split(',')).filter(Boolean)
+    // `(snippet) { … }` blocks are templates, not routing, and global options have no addresses.
+    if (!addresses.length || addresses.every((address) => /^\(.*\)$/.test(address))) continue
+    const targets: [string, string | undefined][] = []
+    eachDirective(site.block, (directive) => {
+      if (directive.words[0] !== 'reverse_proxy') return
+      const to = (directive.block ?? []).flatMap((inner) => inner.words[0] === 'to' ? inner.words.slice(1) : [])
+      for (const word of [...directive.words.slice(1), ...to]) {
+        // Matchers select requests; the remaining words name upstreams.
+        if (word === '*' || /^[/@]/.test(word)) continue
+        const target = proxyHost(word)
+        if (target) targets.push([target, proxyPort(word)])
+      }
+    })
+    if (!targets.length) continue
+    const fronts = new Set<string>()
+    const ports = new Set<string>()
+    for (const address of addresses) {
+      const front = proxyHost(address)
+      if (!front) continue
+      fronts.add(front)
+      const port = proxyPort(address)
+      if (port) ports.add(port)
+    }
+    for (const front of fronts.size ? fronts : new Set(['Caddy'])) {
+      const entry = routeEntry(routes, front)
+      for (const port of ports) entry.ports.add(port)
+      for (const [target] of targets) if (target !== front) entry.upstreams.add(target)
+    }
+    for (const [target, port] of targets) if (port) routeEntry(routes, target).ports.add(port)
+  }
+  return { stack: 'Caddy', nodes: routedNodes(routes) }
+}
+
 /** Blank out comments, so commented-out models are not read. Strings are kept, since a URL may contain `//`. */
 function withoutComments(text: string, pattern: RegExp): string {
   return text.replace(pattern, (_match, quoted: string | undefined) => quoted ?? ' ')
@@ -601,10 +769,16 @@ export async function parsePastedInfrastructure(text: string, includeDev = false
   if (/^(?:CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMPORARY|TEMP|UNLOGGED)\s+)?TABLE|PRAGMA|--|\/\*)/i.test(first) && /\bCREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMPORARY|TEMP|UNLOGGED)\s+)?TABLE\b/i.test(text)) {
     return parseSqlSchema(text)
   }
-  if (first.startsWith('{')) return parsePackageJson(text, includeDev)
+  if (first.startsWith('{')) {
+    // A Caddyfile may open with a global options block, so proxy syntax wins over JSON here.
+    if (/\breverse_proxy\b/.test(text)) return parseCaddyfile(text)
+    return parsePackageJson(text, includeDev)
+  }
   if (/^\[+[\w.-]+\]+\s*(?:#|$)/.test(first)) return parsePyprojectToml(text, includeDev)
   if (/^(?:export\s+)?[\w]+\s*=/.test(first)) return parseEnvExample(text)
   if (/^(?:FROM|ARG)\s+[^:\s]/i.test(first)) return parseDockerfile(text)
+  if (/\breverse_proxy\b/.test(text)) return parseCaddyfile(text)
+  if (/\bproxy_pass\b/.test(text)) return parseNginxConfig(text)
   return { stack: 'Docker Compose', nodes: await parseCompose(text) }
 }
 
@@ -620,6 +794,8 @@ export async function readInfrastructureFile(file: File, includeDev = false) {
   }
   if (filename.endsWith('.prisma')) return { ...parsePrismaSchema(await file.text()), projectName: undefined }
   if (/\.[cm]?[jt]s$/.test(filename)) return { ...parseDrizzleSchema(await file.text()), projectName: undefined }
+  if (/^nginx(?:[.-][\w.-]*)?\.conf$|\.nginx\.conf$/.test(filename)) return { ...parseNginxConfig(await file.text()), projectName: undefined }
+  if (/^caddyfile(?:[.-][\w.-]*)?$/.test(filename)) return { ...parseCaddyfile(await file.text()), projectName: undefined }
   if (filename.endsWith('.py')) return { ...parseSqlAlchemyModels(await file.text()), projectName: undefined }
   if (filename.endsWith('.sql')) return { ...parseSqlSchema(await file.text()), projectName: undefined }
   if (filename === 'package.json') return parsePackageJson(await file.text(), includeDev)
@@ -634,17 +810,19 @@ export function makeInfrastructureMembers(
   nodes: readonly NodeSpec[], environment: Service['environment'], portsNote = (ports: string) => `Ports: ${ports}`,
   tablesNote = (tables: string) => `Tables: ${tables}`,
   runtimeNote = (tags: string) => `Runtime tags: ${tags}`,
+  upstreamNote = (upstreams: string) => `Upstreams: ${upstreams}`,
 ): (Database | Service)[] {
-  return nodes.map(({ ports, tables, runtimeTags, ...node }) => ({
-    ...node, id: crypto.randomUUID(), notes: ports ? portsNote(ports.join(', ')) : tables ? tablesNote(tables.join(', ')) : runtimeTags ? runtimeNote(runtimeTags.join(', ')) : '', environment, status: 'Paused', subscriptionIds: [],
+  return nodes.map(({ ports, tables, runtimeTags, upstreams, ...node }) => ({
+    ...node, id: crypto.randomUUID(), notes: upstreams ? upstreamNote(upstreams.join(', ')) : ports ? portsNote(ports.join(', ')) : tables ? tablesNote(tables.join(', ')) : runtimeTags ? runtimeNote(runtimeTags.join(', ')) : '', environment, status: 'Paused', subscriptionIds: [],
   }))
 }
 
 export function makeInfrastructureResources(
   nodes: readonly NodeSpec[], projectName: string, stack: string, environment: Service['environment'],
   portsNote?: (ports: string) => string, tablesNote?: (tables: string) => string, runtimeNote?: (tags: string) => string,
+  upstreamNote?: (upstreams: string) => string,
 ): Resource[] {
-  const members = makeInfrastructureMembers(nodes, environment, portsNote, tablesNote, runtimeNote)
+  const members = makeInfrastructureMembers(nodes, environment, portsNote, tablesNote, runtimeNote, upstreamNote)
   const project: Project = {
     kind: 'project', id: crypto.randomUUID(), name: projectName, notes: '', repository: '',
     stack, status: 'Paused', nextSteps: '', subscriptionIds: [],
