@@ -80,6 +80,36 @@ export function makeTopologyMermaid(nodes: MermaidNode[], edges: ExportEdge[], d
   return lines.join('\n')
 }
 
+function dotLabel(value: string) {
+  return value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/[\\"]/g, (character) => `\\${character}`)
+}
+
+/**
+ * Serialize the topology graph as a Graphviz DOT digraph. Node ids are replaced
+ * with positional ids so arbitrary resource ids (including DOT keywords) cannot
+ * break the syntax, labels escape quotes, backslashes and control characters,
+ * and edges pointing at unknown nodes or repeating an earlier edge are dropped.
+ * Returns null for an empty graph, mirroring makeTopologyMermaid.
+ */
+export function makeTopologyDot(nodes: MermaidNode[], edges: ExportEdge[]) {
+  const unique = nodes.filter((node, index) => nodes.findIndex((item) => item.id === node.id) === index)
+  if (!unique.length) return null
+  const dotId = new Map(unique.map((node, index) => [node.id, `n${index}`]))
+  const lines = ['digraph StackAtlas {']
+  for (const node of unique) lines.push(`  ${dotId.get(node.id)} [label="${dotLabel(node.name)}"];`)
+  const seen = new Set<string>()
+  for (const { source, target, label } of edges) {
+    const from = dotId.get(source), to = dotId.get(target)
+    if (!from || !to || seen.has(`${from}->${to}`)) continue
+    seen.add(`${from}->${to}`)
+    const text = dotLabel(label ?? '')
+    lines.push(`  ${from} -> ${to}${text ? ` [label="${text}"]` : ''};`)
+  }
+  lines.push('}', '')
+  return lines.join('\n')
+}
+
 const nodeWidth = 195
 const nodeHeight = 80
 export type DiagramRect = { x: number; y: number; width: number; height: number }

@@ -10,7 +10,7 @@ import { demoText } from './demo'
 import { downloadBlob } from './files'
 import { makeTopologyHtml } from './topologyHtml'
 import { formatReadmeSnippet } from './handoff'
-import { canExportPng, defaultExportPadding, makeTopologyMermaid, makeTopologyPng, makeTopologySvg, maxExportPadding, placeEdgeBadge, topologyConnectionPath, type DiagramRect, type MermaidDirection, type PngScale } from './topologyExport'
+import { canExportPng, defaultExportPadding, makeTopologyDot, makeTopologyMermaid, makeTopologyPng, makeTopologySvg, maxExportPadding, placeEdgeBadge, topologyConnectionPath, type DiagramRect, type MermaidDirection, type PngScale } from './topologyExport'
 import { SNAP_GRID_SIZE, autoLayout, mergePositions, snapPosition, withPositions, type LayoutDirection, type Position as LayoutPosition, type PositionMap } from './layout'
 import { dependencyFocus } from './dependencyFocus'
 import { computeTopologyFilter, toggleHiddenKind } from './topologyFilter'
@@ -430,10 +430,15 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [mode, dependencyMode, dragging, duplicateDisabled, duplicateResource, anchor, selectedNodes])
-  async function copyDiagram(format: 'mermaid' | 'readme') {
+  function dotDiagram() {
+    return makeTopologyDot(nodes.map(({ id, data: { resource } }) => ({ id, kind: resource.kind, name: resource.name })), edges)
+  }
+  async function copyDiagram(format: 'mermaid' | 'readme' | 'dot') {
     setExportError(null)
     setExportNotice(null)
-    const diagram = makeTopologyMermaid(nodes.map(({ id, data: { resource } }) => ({ id, kind: resource.kind, name: resource.name })), format === 'readme' ? edges.map(({ source, target }) => ({ source, target })) : edges, mermaidDirection)
+    const diagram = format === 'dot'
+      ? dotDiagram()
+      : makeTopologyMermaid(nodes.map(({ id, data: { resource } }) => ({ id, kind: resource.kind, name: resource.name })), format === 'readme' ? edges.map(({ source, target }) => ({ source, target })) : edges, mermaidDirection)
     if (!diagram) return
     try {
       await navigator.clipboard.writeText(format === 'readme' ? formatReadmeSnippet(nodes.map(({ data }) => data.resource), diagram, t) : diagram)
@@ -442,6 +447,15 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
     } catch {
       setExportError('The browser could not copy the topology diagram.')
     }
+  }
+  function downloadDotDiagram() {
+    setExportError(null)
+    setExportNotice(null)
+    const diagram = dotDiagram()
+    if (!diagram) return
+    if (exportMenu.current) exportMenu.current.open = false
+    downloadBlob(new Blob([diagram], { type: 'text/vnd.graphviz;charset=utf-8' }), 'stackatlas-topology.dot')
+    setExportNotice('Topology diagram downloaded.')
   }
   async function exportDiagram(format: 'svg' | 'png' | 'html') {
     setExportError(null)
@@ -511,6 +525,10 @@ export function Topology({ resources, today, mode, setMode, inspect, create, dup
               <div className="export-buttons">
                 <button type="button" className="button export-wide" onClick={() => void copyDiagram('mermaid')}>{t('Copy Mermaid')}</button>
                 <button type="button" className="button export-wide" onClick={() => void copyDiagram('readme')}>{t('Copy README snippet')}</button>
+              </div>
+              <div className="export-buttons">
+                <button type="button" className="button" onClick={() => void copyDiagram('dot')}>{t('Copy DOT')}</button>
+                <button type="button" className="button" onClick={downloadDotDiagram}>{t('Download DOT')}</button>
               </div>
             </div>
           </details>}

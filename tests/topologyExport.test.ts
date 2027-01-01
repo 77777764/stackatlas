@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canExportPng, defaultExportPadding, exportPadding, makeTopologyMermaid, makeTopologySvg, placeEdgeBadge, maxExportPadding, type ExportNode, type MermaidNode } from '../src/topologyExport'
+import { canExportPng, defaultExportPadding, exportPadding, makeTopologyDot, makeTopologyMermaid, makeTopologySvg, placeEdgeBadge, maxExportPadding, type ExportNode, type MermaidNode } from '../src/topologyExport'
 import { autoLayout, withPositions } from '../src/layout'
 
 const palette = {
@@ -157,6 +157,60 @@ test('Mermaid includes optional edge labels without breaking the pipe delimiter'
   const result = makeTopologyMermaid(nodes, [{ source: 'app', target: 'db', label: 'SQL (TLS) | "quoted" <tag>' }])
   assert.match(result!, /n0 -->\|"SQL \(TLS\) #124; #34;quoted#34; #60;tag#62;"\| n1/)
   assert.match(makeTopologyMermaid(nodes, [{ source: 'app', target: 'db' }])!, /n0 --> n1/)
+})
+
+test('DOT export writes a digraph with node labels and directed edges', () => {
+  const result = makeTopologyDot([
+    mermaidNode('site', 'domain', 'example.com'),
+    mermaidNode('app', 'project', 'Web App'),
+    mermaidNode('db', 'database', 'Main DB'),
+  ], [
+    { source: 'site', target: 'app' },
+    { source: 'app', target: 'db', label: 'SQL' },
+  ])
+  assert.equal(result, [
+    'digraph StackAtlas {',
+    '  n0 [label="example.com"];',
+    '  n1 [label="Web App"];',
+    '  n2 [label="Main DB"];',
+    '  n0 -> n1;',
+    '  n1 -> n2 [label="SQL"];',
+    '}',
+    '',
+  ].join('\n'))
+})
+
+test('DOT export escapes quotes, backslashes and control characters', () => {
+  const result = makeTopologyDot([
+    mermaidNode('end', 'project', 'A "quoted" \\ app\nAPI'),
+    mermaidNode('graph', 'service', 'Worker\tPool'),
+  ], [{ source: 'end', target: 'graph', label: 'gRPC "TLS" \\ v2' }])
+  assert.ok(result)
+  assert.match(result, /n0 \[label="A \\"quoted\\" \\\\ app API"\];/)
+  assert.match(result, /n1 \[label="Worker Pool"\];/)
+  assert.match(result, /n0 -> n1 \[label="gRPC \\"TLS\\" \\\\ v2"\];/)
+  assert.ok(!result.includes('end[') && !result.includes('graph['))
+})
+
+test('DOT export drops unknown and duplicate edges and duplicate nodes', () => {
+  const result = makeTopologyDot([
+    mermaidNode('app', 'project', 'Web App'),
+    mermaidNode('app', 'project', 'Duplicate'),
+    mermaidNode('db', 'database', 'Main DB'),
+  ], [
+    { source: 'app', target: 'db' },
+    { source: 'app', target: 'db' },
+    { source: 'app', target: 'missing' },
+    { source: 'missing', target: 'db' },
+  ])
+  assert.ok(result)
+  assert.equal((result.match(/->/g) ?? []).length, 1)
+  assert.ok(!result.includes('Duplicate'))
+  assert.ok(!result.includes('missing'))
+})
+
+test('DOT export returns null for an empty graph', () => {
+  assert.equal(makeTopologyDot([], []), null)
 })
 
 test('SVG export shows a safe edge label so PNG snapshots inherit it', () => {
