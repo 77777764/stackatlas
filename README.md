@@ -206,4 +206,12 @@ npm run build
 npm pack --dry-run
 ```
 
+To stress test the Topology Canvas, generate a synthetic workspace with 100 nodes and 140 links using only the Node standard library (no network, well under a second):
+
+```sh
+node scripts/gen-large-stack.js large-stack.json
+```
+
+Then load it with **Import JSON**. Run the script without an argument to print the same JSON to stdout.
+
 The same relative production build serves GitHub Pages and the npm CLI. [Pages workflow](.github/workflows/pages.yml)
