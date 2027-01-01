@@ -2,6 +2,7 @@ import Dexie, { type Table } from 'dexie'
 import { budgetCapSchema, currencySchema, defaultCurrency, exportSchema, isRenewal, pruneEdgeLabels, stripEmptyEndpoint, type Currency, type Database, type Domain, type Project, type Resource, type Service } from './model'
 import type { Backup } from './backupDiff'
 import { copyProjectStack } from './projectCopy'
+import { cloneResource } from './duplicateResource'
 import { moveQueueOrder } from './queueOrder'
 import { equalResourceSnapshots, type ResourceChange, type ResourceSnapshot } from './canvasHistory'
 
@@ -185,6 +186,18 @@ export function duplicateProject(projectId: string, copySuffix: string): Promise
     const copy = copyProjectStack(source, resources, copySuffix)
     await db.workspace.put({ ...workspace, id: 'workspace', resources: validatedResources([...resources, ...copy.resources]) })
     return copy.project
+  }))
+}
+
+export function duplicateResource(resourceId: string, copySuffix: string): Promise<Resource> {
+  return trackResourceChange(() => db.transaction('rw', db.workspace, async () => {
+    const workspace = await readWorkspace()
+    const resources = workspace?.resources ?? []
+    const source = resources.find((resource) => resource.id === resourceId)
+    if (!source) throw new Error('Resource not found.')
+    const cloned = cloneResource(source, resources, copySuffix)
+    await db.workspace.put({ ...workspace, id: 'workspace', resources: validatedResources([...resources, cloned]) })
+    return cloned
   }))
 }
 
