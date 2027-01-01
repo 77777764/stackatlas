@@ -143,7 +143,7 @@ Set an optional **Monthly budget** and choose **Save** to compare it with the mo
 
 Open **Cost breakdown & what-if** to see every paid domain and subscription by annual cost, with the three most expensive marked. Clear a resource to preview the monthly and annual savings. Annual bills due in the next 30 days are listed separately, because they charge a whole year at once. The preview is never saved.
 
-The interface and the examples are available in **English** and **Brazilian Portuguese**. Choose **Light**, **Matte**, or **Obsidian Black**. StackAtlas remembers the language and theme locally.
+The interface and the examples are available in **English** and **Brazilian Portuguese**. Choose **Light**, **Matte**, **Obsidian Black**, or **System** to follow the operating system color scheme. StackAtlas remembers the language and theme locally.
 
 ![The StackAtlas topology canvas and linked resource inspector](docs/assets/preview-workflow.gif)
 

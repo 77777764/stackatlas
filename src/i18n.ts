@@ -35,6 +35,7 @@ const portuguese = {
   'Light': 'Claro',
   'Matte': 'Fosco',
   'Black': 'Preto',
+  'System': 'Sistema',
   'Load Demo Stack': 'Carregar Demo',
   'Workspace templates': 'Modelos de área de trabalho',
   'Load Starter Template': 'Carregar modelo inicial',

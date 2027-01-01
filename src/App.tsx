@@ -9,7 +9,8 @@ import { describeBackupError, EncryptedBackupError, exportWorkspace, exportWorks
 import { decodeSnapshot, encodeSnapshot, SnapshotTooLargeError, snapshotFromHash, snapshotUrl, type Snapshot } from './snapshot'
 import { checkReminders } from './reminders'
 import type { Language, Message } from './i18n'
-import { PreferencesProvider, themes, usePreferences } from './preferences'
+import { PreferencesProvider, usePreferences } from './preferences'
+import { nextTheme, themePreferences, type ThemePreference } from './theme'
 import { Topology, type GraphMode } from './Topology'
 import { advanceCanvasJournal, canvasHistoryShortcut, emptyCanvasJournal, nextCanvasChange, recordCanvasChange, type CanvasChange, type HistoryDirection } from './canvasHistory'
 import type { PositionMap } from './layout'
@@ -39,7 +40,7 @@ const views = {
   renewals: { label: 'Domains & Subscriptions', title: 'Domains & Subscriptions', description: 'Track renewal dates, recurring costs, and billing reminders.', icon: CalendarDays },
 } as const
 type View = keyof typeof views
-const themeLabels = { light: 'Light', matte: 'Matte', black: 'Obsidian Black' } as const
+const themeLabels: Record<ThemePreference, Message> = { light: 'Light', matte: 'Matte', black: 'Obsidian Black', system: 'System' }
 const emptyResources: Resource[] = []
 const shortcutPreference = 'stackatlas:single-key-shortcuts'
 type WorkspaceQuery = { workspace: Awaited<ReturnType<typeof readWorkspace>>; error: boolean }
@@ -107,7 +108,7 @@ export default function App() {
 }
 
 function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
-  const { t, theme, setTheme, language, setLanguage, currency, money } = usePreferences()
+  const { t, theme, themePreference, setTheme, language, setLanguage, currency, money } = usePreferences()
   const [view, setView] = useState(getView)
   const [graphMode, setGraphMode] = useState(getGraphMode)
   const [positions, setPositions] = useState<PositionMap>(() => new Map())
@@ -688,7 +689,7 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
         setToast({ message: 'Workspace exported' })
         break
       case 'toggle-theme':
-        setTheme(theme === 'light' ? 'matte' : 'light')
+        setTheme(nextTheme(theme))
         break
       case 'filter-expiring':
         setExpiringRenewalsOnly(true)
@@ -760,8 +761,8 @@ function WorkspaceApp({ query }: { query: WorkspaceQuery | undefined }) {
             </button>
             <div className="preferences">
               <label className="preference"><SunMoon size={15} aria-hidden />
-                <select value={theme} aria-label={t('Theme')} onChange={(event) => setTheme(event.target.value as typeof theme)}>
-                  {themes.map((value) => <option key={value} value={value}>{t(themeLabels[value])}</option>)}
+                <select value={themePreference} aria-label={t('Theme')} onChange={(event) => setTheme(event.target.value as ThemePreference)}>
+                  {themePreferences.map((value) => <option key={value} value={value}>{t(themeLabels[value])}</option>)}
                 </select>
               </label>
               <label className="preference"><Languages size={15} aria-hidden />
