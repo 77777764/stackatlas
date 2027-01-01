@@ -36,8 +36,11 @@ const edgeLabelsSchema = z.array(z.strictObject({
   targetId: idSchema,
   label: z.string().trim().min(1).max(edgeLabelLimit).regex(/^[^\u0000-\u001f\u007f]+$/),
 })).optional()
+export const costTagLimit = 24
+export const costTagCountLimit = 8
+const costTagsSchema = z.array(z.string().trim().min(1).max(costTagLimit).regex(/^[^\u0000-\u001f\u007f]+$/)).max(costTagCountLimit).optional()
 const nodeStatusSchema = z.enum(nodeStatuses).optional()
-const commonFields = { id: idSchema, name: nameSchema, notes: notesSchema, edgeLabels: edgeLabelsSchema, nodeStatus: nodeStatusSchema }
+const commonFields = { id: idSchema, name: nameSchema, notes: notesSchema, edgeLabels: edgeLabelsSchema, nodeStatus: nodeStatusSchema, costTags: costTagsSchema }
 const linkIds = z.array(idSchema)
 const repositorySchema = z.string().trim().max(500).refine((value) => {
   if (!value) return true
@@ -181,6 +184,20 @@ export function pruneEdgeLabels(resource: Resource): Resource {
   const result: Resource = { ...resource, edgeLabels }
   if (!edgeLabels.length) delete result.edgeLabels
   return result
+}
+
+/** Freeform cost tags typed as a comma separated list: trimmed, lowercased, without duplicates. */
+export function parseCostTags(value: string) {
+  const tags = value.split(',').map((tag) => tag.trim().toLowerCase()).filter(Boolean)
+  return [...new Set(tags)]
+}
+
+/** Drop an empty tag list so saved and exported records stay minimal. */
+export function pruneCostTags(resource: Resource): Resource {
+  if (resource.costTags?.length) return resource
+  const rest: Resource = { ...resource }
+  delete rest.costTags
+  return rest
 }
 
 export const exportSchema = z.strictObject({

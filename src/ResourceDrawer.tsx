@@ -4,7 +4,7 @@ import { exportReminder } from './files'
 import { displayChoice, displayError } from './i18n'
 import { hasSensitiveUrlName, inferNodeFromUrl, type InferredNode } from './inferNodeFromUrl'
 import { usePreferences } from './preferences'
-import { contextLimit, cycles, databaseStatuses, edgeLabel, edgeLabelLimit, outgoingTargets, pruneEdgeLabels, engines, environments, getStatus, isRenewal, kindLabels, makeResource, nodeStatuses, nodeStatusLabels, projectLinks, projectStatuses, resourceKinds, resourceSchema, serviceTypes, type Currency, type NodeStatus, type Project, type Resource, type ResourceKind } from './model'
+import { contextLimit, costTagCountLimit, costTagLimit, cycles, databaseStatuses, edgeLabel, edgeLabelLimit, outgoingTargets, parseCostTags, pruneCostTags, pruneEdgeLabels, engines, environments, getStatus, isRenewal, kindLabels, makeResource, nodeStatuses, nodeStatusLabels, projectLinks, projectStatuses, resourceKinds, resourceSchema, serviceTypes, type Currency, type NodeStatus, type Project, type Resource, type ResourceKind } from './model'
 import { Badge, CloseButton, Field, KindIcon, Modal, kindIcons } from './ui'
 import { demoText } from './demo'
 import { LastTouched } from './ProjectContext'
@@ -54,6 +54,7 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
   const { t, language, currency } = usePreferences()
   const [editCurrency] = useState(currency)
   const [draft, setDraft] = useState(resource)
+  const [tagText, setTagText] = useState((resource.costTags ?? []).join(', '))
   const [confirmApply, setConfirmApply] = useState(false)
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
@@ -81,7 +82,7 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
   function switchKind(nextKind: ResourceKind, current: Resource): Resource {
     if (current.kind === nextKind) return current
     const fresh = makeResource(nextKind, today)
-    const base = { ...fresh, id: current.id, name: current.name, notes: current.notes, ...(current.nodeStatus ? { nodeStatus: current.nodeStatus } : {}) }
+    const base = { ...fresh, id: current.id, name: current.name, notes: current.notes, ...(current.nodeStatus ? { nodeStatus: current.nodeStatus } : {}), ...(current.costTags?.length ? { costTags: current.costTags } : {}) }
     if ('subscriptionIds' in current && 'subscriptionIds' in base) {
       base.subscriptionIds = current.subscriptionIds
     }
@@ -185,7 +186,7 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
       setError(t('Remove credentials, query parameters and fragments from the resource name before saving.'))
       return
     }
-    const cleaned = pruneEdgeLabels(draft)
+    const cleaned = pruneCostTags(pruneEdgeLabels(draft))
     const result = resourceSchema.safeParse(cleaned.kind === 'domain' ? { ...cleaned, name: cleaned.name.trim().toLowerCase() } : cleaned)
     if (!result.success) {
       const issue = result.error.issues[0]
@@ -197,7 +198,7 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
         nextSteps: 'Next step', pauseReason: 'Pause reason', databaseIds: 'Linked databases', serviceIds: 'Linked services', subscriptionIds: 'Linked subscriptions',
         engine: 'Engine', environment: 'Environment', provider: 'Provider', cycle: 'Billing cycle',
         amount: 'Amount ({currency})', billsOn: 'Next billing date', notes: 'Notes', serviceType: 'Service type',
-        url: 'Endpoint URL', edgeLabels: 'Connection labels', nodeStatus: 'Node status',
+        url: 'Endpoint URL', edgeLabels: 'Connection labels', nodeStatus: 'Node status', costTags: 'Cost tags',
       } as const
       const field = labels[String(issue.path[0]) as keyof typeof labels] ?? 'Resource'
       setError(t('Invalid value at {field}. {detail}', {
@@ -343,6 +344,17 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
                   <option key={option} value={option}>{t(nodeStatusLabels[option])}</option>
                 ))}
               </select>
+            </Field>
+            <Field label={t('Cost tags')}>
+              <input
+                maxLength={costTagCountLimit * (costTagLimit + 2)}
+                value={tagText}
+                placeholder={t('prod, staging, client-billed')}
+                onChange={(event) => {
+                  setTagText(event.target.value)
+                  setDraft({ ...draft, costTags: parseCostTags(event.target.value) })
+                }}
+              />
             </Field>
             <Field label={t('Notes')}><textarea maxLength={contextLimit} value={demoText(draft.id, draft.notes, t)} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} rows={3} placeholder={draft.kind === 'database' || draft.kind === 'service' ? t('Organizational metadata only. Leave out credentials.') : undefined} /></Field>
           </fieldset>
