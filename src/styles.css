@@ -283,6 +283,8 @@ h1, h2, h3, p { margin: 0; }
 .node-status-badge[data-node-status="planned"] { --dot-color: var(--progress); }
 .node-status-badge[data-node-status="warning"] { --dot-color: var(--warning); }
 .node-status-badge[data-node-status="deprecated"] { --dot-color: var(--muted); }
+.eol-badge { --dot-color: var(--warning); display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid color-mix(in srgb, var(--dot-color) 28%, var(--border)); border-radius: 4px; background: color-mix(in srgb, var(--dot-color) 11%, var(--surface)); color: var(--dot-color); font: 500 9px/1.15 var(--mono); letter-spacing: .022em; text-transform: uppercase; white-space: nowrap; }
+.eol-badge[data-eol="expired"] { --dot-color: var(--critical); }
 .node-status-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--dot-color); flex-shrink: 0; }
 .node-next-step { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); font-size: 11px; }
 .node-title { display: flex; align-items: center; gap: 8px; width: 100%; }

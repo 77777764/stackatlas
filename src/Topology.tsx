@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Background, BackgroundVariant, BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type Edge, type EdgeProps, type EdgeTypes, type Node, type NodeChange, type NodeProps } from '@xyflow/react'
 import { ArrowDown, ArrowRight, ArrowUpRight, ChevronDown, Copy, Crosshair, Download, GitFork, Layers3, List, Magnet, Map as MapIcon, Maximize, Minus, Network, Plus, Redo2, Search, Undo2, X } from 'lucide-react'
-import { edgeLabel, getStatus, kindLabels, nodeStatusLabels, resourceKinds, type Project, type Resource, type ResourceKind, type Status } from './model'
+import { edgeLabel, eolState, getStatus, kindLabels, nodeStatusLabels, resourceKinds, type EolState, type Project, type Resource, type ResourceKind, type Status } from './model'
 import { Badge, EmptyState, KindIcon, kindIcons } from './ui'
 import { EndpointHealth } from './EndpointHealth'
 import { displayChoice, type Message, type Translator } from './i18n'
@@ -22,6 +22,7 @@ type DuplicateAction = { run: (project: Project) => void; disabled: boolean }
 type ResourceNode = Node<{
   resource: Resource
   status: Status
+  eol: EolState | null
   incoming: boolean
   outgoing: boolean
   duplicate?: DuplicateAction
@@ -61,7 +62,7 @@ function readPalette(theme?: ExportTheme): Parameters<typeof makeTopologySvg>[2]
 
 const GraphNode = memo(function GraphNode({ data }: NodeProps<ResourceNode>) {
   const { t, money } = usePreferences()
-  const { resource, status, incoming, outgoing, duplicate } = data
+  const { resource, status, eol, incoming, outgoing, duplicate } = data
   const subtitle = resourceSubtitle(resource, t, money)
   const nextStep = resource.kind === 'project' && demoText(resource.id, resource.nextSteps, t)
   return (
@@ -98,6 +99,12 @@ const GraphNode = memo(function GraphNode({ data }: NodeProps<ResourceNode>) {
           <span className="node-status-badge" data-node-status={resource.nodeStatus} title={t(nodeStatusLabels[resource.nodeStatus])}>
             <span className="node-status-dot" aria-hidden />
             {t(nodeStatusLabels[resource.nodeStatus])}
+          </span>
+        )}
+        {eol && resource.eolDate && (
+          <span className="eol-badge" data-eol={eol} title={t('End of life: {date}', { date: resource.eolDate })}>
+            <span className="node-status-dot" aria-hidden />
+            {t('EOL {date}', { date: resource.eolDate })}
           </span>
         )}
       </div>
@@ -168,7 +175,7 @@ function buildTopology(resources: Resource[], today: string, t: Translator) {
       position: { x: column * 240, y: row * 132 },
       connectable: false,
       ariaLabel: t('Inspect {kind} {name}', { kind: t(kindLabels[kind].name).toLowerCase(), name: resource.name }),
-      data: { resource, status: getStatus(resource, today), incoming: incoming.has(resource.id), outgoing: outgoing.has(resource.id) },
+      data: { resource, status: getStatus(resource, today), eol: eolState(resource.eolDate, today), incoming: incoming.has(resource.id), outgoing: outgoing.has(resource.id) },
     }))
   ))
   return { nodes, edges }

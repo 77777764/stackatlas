@@ -37,7 +37,8 @@ const edgeLabelsSchema = z.array(z.strictObject({
   label: z.string().trim().min(1).max(edgeLabelLimit).regex(/^[^\u0000-\u001f\u007f]+$/),
 })).optional()
 const nodeStatusSchema = z.enum(nodeStatuses).optional()
-const commonFields = { id: idSchema, name: nameSchema, notes: notesSchema, edgeLabels: edgeLabelsSchema, nodeStatus: nodeStatusSchema }
+const eolDateSchema = dateSchema.optional()
+const commonFields = { id: idSchema, name: nameSchema, notes: notesSchema, edgeLabels: edgeLabelsSchema, nodeStatus: nodeStatusSchema, eolDate: eolDateSchema }
 const linkIds = z.array(idSchema)
 const repositorySchema = z.string().trim().max(500).refine((value) => {
   if (!value) return true
@@ -255,6 +256,18 @@ export function expiryStatus(date: string, today: string, type: RenewalEvent['ty
   if (days <= 3) return 'Critical'
   if (days <= (type === 'ssl' ? reminderDays.ssl : 14)) return 'Expiring soon'
   return 'Healthy'
+}
+
+/** Days before an end-of-life date that the node starts warning. */
+export const eolWarningDays = 90
+export type EolState = 'soon' | 'expired'
+
+/** Pure client-side date comparison: it reads no clock and makes no request. */
+export function eolState(eolDate: string | undefined, today: string): EolState | null {
+  if (!eolDate) return null
+  const days = daysUntil(eolDate, today)
+  if (days < 0) return 'expired'
+  return days <= eolWarningDays ? 'soon' : null
 }
 
 export function getStatus(resource: Resource, today: string): Status {

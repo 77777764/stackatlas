@@ -81,7 +81,7 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
   function switchKind(nextKind: ResourceKind, current: Resource): Resource {
     if (current.kind === nextKind) return current
     const fresh = makeResource(nextKind, today)
-    const base = { ...fresh, id: current.id, name: current.name, notes: current.notes, ...(current.nodeStatus ? { nodeStatus: current.nodeStatus } : {}) }
+    const base = { ...fresh, id: current.id, name: current.name, notes: current.notes, ...(current.nodeStatus ? { nodeStatus: current.nodeStatus } : {}), ...(current.eolDate ? { eolDate: current.eolDate } : {}) }
     if ('subscriptionIds' in current && 'subscriptionIds' in base) {
       base.subscriptionIds = current.subscriptionIds
     }
@@ -197,7 +197,7 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
         nextSteps: 'Next step', pauseReason: 'Pause reason', databaseIds: 'Linked databases', serviceIds: 'Linked services', subscriptionIds: 'Linked subscriptions',
         engine: 'Engine', environment: 'Environment', provider: 'Provider', cycle: 'Billing cycle',
         amount: 'Amount ({currency})', billsOn: 'Next billing date', notes: 'Notes', serviceType: 'Service type',
-        url: 'Endpoint URL', edgeLabels: 'Connection labels', nodeStatus: 'Node status',
+        url: 'Endpoint URL', edgeLabels: 'Connection labels', nodeStatus: 'Node status', eolDate: 'EOL date',
       } as const
       const field = labels[String(issue.path[0]) as keyof typeof labels] ?? 'Resource'
       setError(t('Invalid value at {field}. {detail}', {
@@ -344,6 +344,22 @@ export function ResourceDrawer({ resource, existing, resources, today, now, clos
                 ))}
               </select>
             </Field>
+            {(draft.kind === 'database' || draft.kind === 'service') && <Field label={t('EOL date')}>
+              <input
+                type="date"
+                value={draft.eolDate ?? ''}
+                onChange={(event) => {
+                  const value = event.target.value
+                  if (!value) {
+                    const next = { ...draft }
+                    delete next.eolDate
+                    setDraft(next)
+                  } else {
+                    setDraft({ ...draft, eolDate: value })
+                  }
+                }}
+              />
+            </Field>}
             <Field label={t('Notes')}><textarea maxLength={contextLimit} value={demoText(draft.id, draft.notes, t)} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} rows={3} placeholder={draft.kind === 'database' || draft.kind === 'service' ? t('Organizational metadata only. Leave out credentials.') : undefined} /></Field>
           </fieldset>
           {existing && resource.kind === 'project' && <>
